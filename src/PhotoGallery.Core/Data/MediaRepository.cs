@@ -525,6 +525,17 @@ public sealed class MediaRepository(GalleryDatabase database)
         db.Execute("UPDATE Media SET UtilityOverride = @value WHERE Id IN @ids", new { ids, value = utility is null ? (int?)null : utility.Value ? 1 : 0 });
     }
 
+    /// <summary>Of these, how many are utility shots (screenshots included) and how many of them were chosen by hand.</summary>
+    public (long Utility, long Chosen) GetUtilityState(IReadOnlyCollection<long> ids)
+    {
+        using var db = database.Open();
+        return db.QuerySingle<(long, long)>(
+            $"""
+            SELECT coalesce(sum({Clutter}), 0), coalesce(sum(m.UtilityOverride IS NOT NULL), 0)
+            FROM json_each(@ids) listed CROSS JOIN Media m ON m.Id = listed.value
+            """, new { ids = System.Text.Json.JsonSerializer.Serialize(ids) });
+    }
+
     /// <summary>Photos scored, photos there are to score (those with an embedding), and how many are utility shots.</summary>
     public (long Done, long Total, long Utility) GetUtilityProgress()
     {

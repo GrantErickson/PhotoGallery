@@ -233,6 +233,7 @@ public sealed class SimilarityTests : IDisposable
         Assert.True(_media.Get(receipt)!.IsClutter);
         Assert.False(_media.Get(beach)!.IsClutter);
         Assert.True(_media.Get(screenshot)!.IsClutter); // a screenshot, whatever it looks like
+        Assert.Equal((2L, 0L), _media.GetUtilityState([receipt, beach, screenshot])); // what the gallery's menu ticks
 
         // Chosen by hand, either way, even for a screenshot; then left to the app again.
         _media.SetUtilityOverride([receipt, screenshot], false);
@@ -241,6 +242,8 @@ public sealed class SimilarityTests : IDisposable
         Assert.Equal([beach], OnlyThem());
         Assert.False(_media.Get(receipt)!.UtilityOverride);
         Assert.True(_media.Get(beach)!.IsClutter);
+        Assert.Equal((1L, 1L), _media.GetUtilityState([beach]));
+        Assert.Equal((0L, 1L), _media.GetUtilityState([receipt, video]));
         _media.SetUtilityOverride([receipt, beach, screenshot], null);
         Assert.Null(_media.Get(beach)!.UtilityOverride);
         Assert.Equal([beach, broken, video], Timeline());

@@ -598,6 +598,7 @@ public sealed partial class GalleryView : UserControl
         if (ids.Count == 1)
             menu.Items.Add(MenuItem("Open", Symbol.OpenFile, () => Open(state.Item)));
         menu.Items.Add(RateMenu(ids));
+        menu.Items.Add(UtilityMenu(ids));
         if (ids.Count > 1) menu.Items.Add(MenuItem("Show their track on the map", Symbol.Directions, () => ShowTrack(ids)));
         if (ids.Count == 1 && !ShowsWholeTimeline)
         {
@@ -647,6 +648,32 @@ public sealed partial class GalleryView : UserControl
         clear.KeyboardAcceleratorTextOverride = "0";
         clear.IsEnabled = ratings.Any(r => r > 0);
         menu.Items.Add(clear);
+        return menu;
+    }
+
+    /// <summary>
+    /// Utility shot ▸ yes (left out of the timeline), no, Let the app decide, with the current state ticked: the same
+    /// choice as the selection bar's Utility shots button and the viewer's checkbox.
+    /// </summary>
+    private MenuFlyoutSubItem UtilityMenu(IReadOnlyList<long> ids)
+    {
+        var (utility, chosen) = S.Media.GetUtilityState(ids);
+        var one = ids.Count == 1;
+        var menu = new MenuFlyoutSubItem { Text = one ? "Utility shot" : "Utility shots", Icon = new SymbolIcon(Symbol.Document) };
+        foreach (var (text, value, isChecked) in new[]
+        {
+            (one ? "Utility shot: leave out of the timeline" : "Utility shots: leave out of the timeline", true, utility == ids.Count),
+            (one ? "Not a utility shot: show in the timeline" : "Not utility shots: show in the timeline", false, utility == 0),
+        })
+        {
+            var item = new RadioMenuFlyoutItem { Text = text, GroupName = "Utility", IsChecked = isChecked };
+            item.Click += (_, _) => MarkUtility(ids, value);
+            menu.Items.Add(item);
+        }
+        menu.Items.Add(new MenuFlyoutSeparator());
+        var auto = MenuItem("Let the app decide", Symbol.Refresh, () => MarkUtility(ids, null));
+        auto.IsEnabled = chosen > 0;
+        menu.Items.Add(auto);
         return menu;
     }
 
@@ -1005,16 +1032,25 @@ public sealed partial class GalleryView : UserControl
         Rate(SelectedIds(), rating);
     }
 
-    private void OnMarkUtility(object sender, RoutedEventArgs e)
+    private void OnMarkUtility(object sender, RoutedEventArgs e) =>
+        MarkUtility(SelectedIds(), (string)((FrameworkElement)sender).Tag switch { "1" => true, "0" => false, _ => (bool?)null });
+
+    /// <summary>
+    /// Chosen by hand: utility shots (left out of the timeline, like screenshots), not, or null to let the app decide
+    /// again. The list is loaded again, as items may leave it.
+    /// </summary>
+    private void MarkUtility(IReadOnlyCollection<long> ids, bool? utility)
     {
-        var utility = (string)((FrameworkElement)sender).Tag switch { "1" => true, "0" => false, _ => (bool?)null };
-        var ids = SelectedIds();
+        if (ids.Count == 0) return;
         S.Media.SetUtilityOverride(ids, utility);
-        App.MainWindow.ShowStatus(utility switch
+        App.MainWindow.ShowStatus((utility, ids.Count) switch
         {
-            true => $"{ids.Count:N0} marked as utility shots",
-            false => $"{ids.Count:N0} marked as not utility shots",
-            null => $"The app decides for {ids.Count:N0} again",
+            (true, 1) => "Marked as a utility shot: it's left out of the timeline",
+            (false, 1) => "Marked as not a utility shot: it's shown in the timeline",
+            (null, 1) => "The app decides whether it's a utility shot again",
+            (true, _) => $"{ids.Count:N0} marked as utility shots",
+            (false, _) => $"{ids.Count:N0} marked as not utility shots",
+            (null, _) => $"The app decides for {ids.Count:N0} again",
         });
         _ = ReloadAsync(keepPosition: true);
     }

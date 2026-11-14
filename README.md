@@ -26,8 +26,8 @@ works out live in its own database.
 - **Utility shots** stay out of the timeline and the map: screenshots, and photos of receipts, documents, screens,
   boxes, tickets, whiteboards, instructions and labels. CLIP finds them on this PC by comparing each photo with
   descriptions of such records and of memories (people, places, moments). Text read in the photo counts toward a
-  record, and faces count against one. Mark or unmark one in the viewer's details, or several at once from the
-  selection.
+  record, and faces count against one. Mark or unmark one in the viewer's details, by right-clicking it (or a
+  selection) › Utility shot in a gallery, or several at once from the selection bar.
 - **Folders**, **On this day** (this date in past years), **Favorites** (4★ and up), **Live Photos**, **Albums**
   (drag to reorder), **Tags**, **People**, **Map**, **Duplicates**, **Blurry photos**.
 
