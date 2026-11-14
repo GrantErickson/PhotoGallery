@@ -24,6 +24,7 @@ public sealed partial class SettingsPage : Page
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
     {
+        OtherCopyBar.IsOpen = !App.Services.OwnsBackgroundWork;
         RefreshRoots();
         RefreshAccount();
         _loadingSwitch = true;

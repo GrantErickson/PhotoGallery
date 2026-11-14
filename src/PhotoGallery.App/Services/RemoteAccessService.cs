@@ -54,7 +54,9 @@ public sealed class RemoteAccessService(AppServices services) : IRemoteLibrary
             await StopServerAsync();
             LastError = null;
             var settings = services.Settings;
-            if (settings.RemoteEnabled && Secret is { } secret)
+            if (settings.RemoteEnabled && !services.OwnsBackgroundWork)
+                LastError = "another copy of Photo Gallery is open, and serves the library until it closes."; // same port
+            else if (settings.RemoteEnabled && Secret is { } secret)
             {
                 try
                 {

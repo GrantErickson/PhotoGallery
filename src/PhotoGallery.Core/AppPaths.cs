@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 
 namespace PhotoGallery.Core;
 
@@ -72,6 +73,9 @@ public sealed class AppSettings
     /// <summary>Bumped when a default changes, so saved settings can move to it once.</summary>
     public int Version { get; set; }
 
+    /// <summary>The settings as this copy last read or wrote them (see <see cref="Save"/>).</summary>
+    private JsonObject? _saved;
+
     public static AppSettings Load(AppPaths paths)
     {
         AppSettings? settings = null;
@@ -84,6 +88,7 @@ public sealed class AppSettings
         {
         }
         settings ??= new AppSettings { Version = 2 };
+        settings._saved = JsonSerializer.SerializeToNode(settings)!.AsObject(); // before the fixes below, so they get saved
         if (settings.Version < 2)
         {
             if (settings.TileSize <= 180) settings.TileSize = 220; // tiles got bigger by default
@@ -99,7 +104,36 @@ public sealed class AppSettings
         return settings;
     }
 
-    public void Save(AppPaths paths) => File.WriteAllText(paths.Settings, JsonSerializer.Serialize(this, JsonOptions));
+    /// <summary>
+    /// Writes the settings, but only what this copy changed since it read them over what's in the file now: two copies of
+    /// the app open on the same data (the installed one and one being worked on) don't undo each other's changes, and a
+    /// newer copy's settings this one doesn't know are kept.
+    /// </summary>
+    public void Save(AppPaths paths)
+    {
+        var mine = JsonSerializer.SerializeToNode(this)!.AsObject();
+        var merged = (JsonObject)mine.DeepClone();
+        if (_saved is not null && ReadFile(paths.Settings) is { } onDisk)
+        {
+            merged = onDisk;
+            foreach (var (name, value) in mine)
+                if (!JsonNode.DeepEquals(value, _saved[name])) merged[name] = value?.DeepClone();
+        }
+        File.WriteAllText(paths.Settings, merged.ToJsonString(JsonOptions));
+        _saved = mine;
+    }
+
+    private static JsonObject? ReadFile(string path)
+    {
+        try
+        {
+            return File.Exists(path) ? JsonNode.Parse(File.ReadAllText(path)) as JsonObject : null;
+        }
+        catch (Exception ex) when (ex is JsonException or IOException)
+        {
+            return null;
+        }
+    }
 
     /// <summary>"D:\OneDrive\Pictures\a.jpg" → "Pictures/a.jpg", or null if the file is not under the OneDrive root.</summary>
     public string? ToOneDrivePath(string localPath)

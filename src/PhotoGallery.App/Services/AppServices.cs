@@ -13,7 +13,8 @@ public sealed class AppServices
     {
         Paths = AppPaths.Default;
         Paths.EnsureCreated();
-        Log.Initialize(Paths.Root);
+        Log.Initialize(Paths.Root, App.IsDevBuild ? "dev" : null);
+        BackgroundWork = new BackgroundWorkLock(Paths.Root);
         Settings = AppSettings.Load(Paths);
         Database = new GalleryDatabase(Paths.Database);
         Database.Migrate();
@@ -74,6 +75,13 @@ public sealed class AppServices
     }
 
     public AppPaths Paths { get; }
+    /// <summary>Held by the copy of the app that does the background work (see <see cref="BackgroundWorkLock"/>).</summary>
+    public BackgroundWorkLock BackgroundWork { get; }
+    /// <summary>
+    /// This copy indexes, syncs, serves remote access and works through the backlogs; otherwise another copy open on the
+    /// same data does, and this one only does what's asked of it on screen.
+    /// </summary>
+    public bool OwnsBackgroundWork => BackgroundWork.IsHeld;
     public AppSettings Settings { get; }
     public GalleryDatabase Database { get; }
     public MediaRepository Media { get; }

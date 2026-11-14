@@ -29,6 +29,14 @@ public partial class App : Application
         };
     }
 
+    /// <summary>A Debug build: the copy being worked on (the installed one, PhotoGallery.bat install, is a Release build).</summary>
+    public static bool IsDevBuild =>
+#if DEBUG
+        true;
+#else
+        false;
+#endif
+
     public static AppServices Services => _services ?? throw new InvalidOperationException("App not started");
 
     public static MainWindow MainWindow => _window ?? throw new InvalidOperationException("App not started");
@@ -49,17 +57,19 @@ public partial class App : Application
         };
         _window.Activate();
 
-        _services.Indexing.Start();
-        if (_services.Settings.RemoteEnabled) _ = _services.Remote.ApplyAsync();
-        _ = SignInAndSyncAsync(_services);
+        Task signIn = _services.OneDrive.TrySignInSilentAsync();
+        if (_services.BackgroundWork.TryTake()) _ = StartBackgroundWorkAsync(_services, signIn, settle: TimeSpan.FromMinutes(1));
+        else _ = TakeOverBackgroundWorkAsync(_services, signIn);
     }
 
-    private static async Task SignInAndSyncAsync(AppServices services)
+    private static async Task StartBackgroundWorkAsync(AppServices services, Task signIn, TimeSpan settle)
     {
-        await services.OneDrive.TrySignInSilentAsync();
+        services.Indexing.Start();
+        if (services.Settings.RemoteEnabled) _ = services.Remote.ApplyAsync();
+        await signIn;
         // Tags need the Graph sign-in, people the web session (which loads OneDrive in a hidden view): give the
         // window a minute to settle first.
-        await Task.Delay(TimeSpan.FromMinutes(1));
+        await Task.Delay(settle);
         services.CloudSync.SyncIfStale();
         services.PeopleChanges.Start();
         services.Transcription.Start();
@@ -67,5 +77,21 @@ public partial class App : Application
         services.Sharpness.Start();
         services.Similar.Start();
         services.PlacesOnline.Start();
+    }
+
+    /// <summary>Another copy of the app open on the same data does the background work: this one takes over when it closes.</summary>
+    private static async Task TakeOverBackgroundWorkAsync(AppServices services, Task signIn)
+    {
+        PhotoGallery.Core.Log.Info("Another copy of Photo Gallery is open: it does the background work until it closes");
+        _window?.ShowStatus("Another copy of Photo Gallery is open, and does the background work until it closes.");
+        if (services.Settings.RemoteEnabled) _ = services.Remote.ApplyAsync(); // so Settings says why it's not on here
+        while (!services.BackgroundWork.TryTake()) await Task.Delay(TimeSpan.FromSeconds(30));
+        PhotoGallery.Core.Log.Info("The other copy of Photo Gallery closed: this one does the background work now");
+        _window?.DispatcherQueue.TryEnqueue(() => _window.ShowStatus("The other copy of Photo Gallery closed: this one does the background work now."));
+        services.Transcription.SkipCrashedVideo(); // if the other copy went down mid-video
+        await StartBackgroundWorkAsync(services, signIn, settle: TimeSpan.Zero);
+        // Already started for what was asked on screen: wake them for the backlog.
+        services.Transcription.Nudge();
+        services.PhotoText.Nudge();
     }
 }

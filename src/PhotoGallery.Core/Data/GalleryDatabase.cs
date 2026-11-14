@@ -47,6 +47,8 @@ public sealed class GalleryDatabase
         using var db = Open();
         db.Execute("PRAGMA journal_mode=WAL;");
         var version = db.ExecuteScalar<long>("PRAGMA user_version;");
+        // Another copy of the app (one being worked on) may have taken it further; this one carries on with what it knows.
+        if (version > Migrations.Length) Log.Info($"The database is from a newer build (v{version}; this one knows v{Migrations.Length})");
         for (var i = (int)version; i < Migrations.Length; i++)
         {
             using var tx = db.BeginTransaction();

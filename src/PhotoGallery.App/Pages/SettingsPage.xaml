@@ -7,6 +7,9 @@
     <ScrollViewer Padding="20,12,20,20">
         <StackPanel Spacing="24" MaxWidth="760" HorizontalAlignment="Left">
             <TextBlock Text="Settings" Style="{StaticResource TitleTextBlockStyle}" />
+            <InfoBar x:Name="OtherCopyBar" IsOpen="False" IsClosable="False" Severity="Informational"
+                     Title="Another copy of Photo Gallery is open"
+                     Message="It does the background work until it closes: indexing, OneDrive, transcripts, text in photos, sharpness, similar photos, place names and remote access. This copy still does what you ask of it here, and takes over when the other closes." />
 
             <StackPanel Spacing="8">
                 <TextBlock Text="Appearance" Style="{StaticResource SubtitleTextBlockStyle}" />

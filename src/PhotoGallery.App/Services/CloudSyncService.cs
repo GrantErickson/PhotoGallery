@@ -43,6 +43,11 @@ public sealed class CloudSyncService(AppServices services)
     /// <param name="fullFaceScan">Re-read every photo's faces rather than only the newest.</param>
     public void Start(bool fullFaceScan = false, bool tags = true, bool people = true)
     {
+        if (!services.OwnsBackgroundWork)
+        {
+            StatusChanged?.Invoke("Another copy of Photo Gallery is open, and syncs with OneDrive until it closes.");
+            return;
+        }
         if (Interlocked.Exchange(ref _running, 1) == 1) return;
         _ = Task.Run(async () =>
         {

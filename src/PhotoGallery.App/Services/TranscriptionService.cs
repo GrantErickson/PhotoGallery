@@ -23,6 +23,8 @@ public sealed class TranscriptionService(AppServices services)
     private readonly List<(long MediaId, TaskCompletionSource<Transcript?> Done)> _requests = [];
     private int _started;
     private long? _currentId;
+    /// <summary>The current video is marked with <see cref="InProgressKey"/>.</summary>
+    private volatile bool _guarded;
     private double _currentProgress;
     private double? _downloadProgress;
     private string? _lastError;
@@ -43,6 +45,7 @@ public sealed class TranscriptionService(AppServices services)
     public string Status => _downloadProgress is { } d ? $"Downloading the speech model (1.6 GB)… {d:P0}"
         : _lastError is { } e ? $"Paused: {e}"
         : _currentId is not null ? "Transcribing…"
+        : !services.OwnsBackgroundWork ? "The other open copy of Photo Gallery does the rest"
         : services.Settings.TranscribeInBackground ? "Up to date" : "Background transcription is off";
 
     public void Start()
@@ -84,7 +87,7 @@ public sealed class TranscriptionService(AppServices services)
 
     private async Task WorkAsync()
     {
-        SkipCrashedVideo();
+        if (services.OwnsBackgroundWork) SkipCrashedVideo(); // otherwise it's the other copy's video
         while (true)
         {
             var (job, request) = NextJob();
@@ -145,7 +148,7 @@ public sealed class TranscriptionService(AppServices services)
             }
             return (new TranscriptionJob(item.Id, item.Path, item.DurationMs), request.Done);
         }
-        if (!services.Settings.TranscribeInBackground || _lastError is not null) return (null, null);
+        if (!services.Settings.TranscribeInBackground || !services.OwnsBackgroundWork || _lastError is not null) return (null, null);
         return (services.Transcripts.GetBacklog(1, SpeechTranscriber.ModelName).FirstOrDefault(), null);
     }
 
@@ -183,7 +186,9 @@ public sealed class TranscriptionService(AppServices services)
         _currentId = job.MediaId;
         _currentProgress = 0;
         StateChanged?.Invoke();
-        services.Media.SetSyncValue(InProgressKey, job.MediaId.ToString());
+        // Only one copy of the app keeps this (two open on the same data would take each other's for crashes).
+        _guarded = services.OwnsBackgroundWork;
+        if (_guarded) services.Media.SetSyncValue(InProgressKey, job.MediaId.ToString());
         try
         {
             var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -206,7 +211,8 @@ public sealed class TranscriptionService(AppServices services)
         }
         finally
         {
-            services.Media.SetSyncValue(InProgressKey, "");
+            if (_guarded) services.Media.SetSyncValue(InProgressKey, "");
+            _guarded = false;
             _currentId = null;
             StateChanged?.Invoke();
         }
@@ -215,11 +221,11 @@ public sealed class TranscriptionService(AppServices services)
     /// <summary>The app is closing normally: an unfinished transcription isn't a crash, so it's simply redone next time.</summary>
     public void Shutdown()
     {
-        if (_currentId is not null) services.Media.SetSyncValue(InProgressKey, "");
+        if (_guarded) services.Media.SetSyncValue(InProgressKey, "");
     }
 
     /// <summary>If the app crashed mid-transcription, don't let that video take it down again.</summary>
-    private void SkipCrashedVideo()
+    public void SkipCrashedVideo()
     {
         if (!long.TryParse(services.Media.GetSyncValue(InProgressKey), out var mediaId)) return;
         Log.Info($"The app stopped while transcribing media {mediaId}; marking it failed");

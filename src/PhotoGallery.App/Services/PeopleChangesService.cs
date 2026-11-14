@@ -4,8 +4,9 @@ using PhotoGallery.Core.Cloud;
 namespace PhotoGallery.App.Services;
 
 /// <summary>
-/// Sends names and merges made in the gallery to OneDrive: right away, and again every few minutes while any are
-/// waiting (not connected, OneDrive busy). Events are raised on a background thread.
+/// Sends names and merges made in the gallery to OneDrive: right away, and again every few minutes for any that are
+/// waiting (not connected, OneDrive busy, or made in another copy of the app open on the same data). Events are raised
+/// on a background thread.
 /// </summary>
 public sealed class PeopleChangesService(AppServices services)
 {
@@ -58,8 +59,8 @@ public sealed class PeopleChangesService(AppServices services)
                 Log.Error("Sending people changes to OneDrive failed", ex);
                 StateChanged?.Invoke();
             }
-            if (waiting) await _wake.WaitAsync(RetryEvery);
-            else await _wake.WaitAsync();
+            // Looks again every few minutes regardless: another copy of the app open on the same data may have queued some.
+            await _wake.WaitAsync(RetryEvery);
             while (_wake.CurrentCount > 0) await _wake.WaitAsync(); // several changes at once: one pass sends them all
         }
     }

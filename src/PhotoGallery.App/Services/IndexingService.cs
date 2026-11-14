@@ -33,6 +33,7 @@ public sealed class IndexingService(AppServices services)
 
     public void RestartWatcher()
     {
+        if (!services.OwnsBackgroundWork) return; // the other open copy watches
         _watcher?.Dispose();
         _watcher = new LibraryWatcher(services.Settings.LibraryRoots);
         _watcher.Changed += RequestIndex;
@@ -53,6 +54,12 @@ public sealed class IndexingService(AppServices services)
 
     public void RequestIndex()
     {
+        if (!services.OwnsBackgroundWork)
+        {
+            // Two indexers on one database would trip over each other. Single new files still go in (IndexFileNow).
+            StatusChanged?.Invoke("Another copy of Photo Gallery is open, and does the indexing until it closes.");
+            return;
+        }
         lock (_gate)
         {
             if (_running is { IsCompleted: false })

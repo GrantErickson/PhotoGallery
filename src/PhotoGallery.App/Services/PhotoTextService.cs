@@ -82,7 +82,7 @@ public sealed class PhotoTextService(AppServices services)
     {
         while (true)
         {
-            if (!services.Settings.ReadPhotoTextInBackground || !IsAvailable)
+            if (!services.Settings.ReadPhotoTextInBackground || !IsAvailable || !services.OwnsBackgroundWork)
             {
                 await _wake.WaitAsync();
                 continue;

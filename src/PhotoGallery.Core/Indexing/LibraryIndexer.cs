@@ -38,7 +38,9 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
     {
         var clock = Stopwatch.StartNew();
         var existing = media.GetIndexState();
-        var rereadAll = media.GetSyncValue(MetadataVersionKey) != MetadataVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        // Only older: a copy of the app from before a bump (one installed, another being worked on) leaves it be.
+        var rereadAll = !(int.TryParse(media.GetSyncValue(MetadataVersionKey), System.Globalization.CultureInfo.InvariantCulture, out var stored)
+                          && stored >= MetadataVersion);
         var seen = new HashSet<long>();
         var work = new List<(string Path, string Root, long Size, long Modified, MediaKind Kind, bool IsNew, bool FileChanged, bool OnlineOnly)>();
         var found = 0;

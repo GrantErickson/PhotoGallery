@@ -5,10 +5,13 @@ public static class Log
 {
     private static readonly Lock Gate = new();
     private static string? _path;
+    private static string _tag = "";
 
-    public static void Initialize(string directory)
+    /// <param name="tag">Marks this copy's lines ("dev"), when another copy of the app may write to the same log.</param>
+    public static void Initialize(string directory, string? tag = null)
     {
         _path = Path.Combine(directory, "app.log");
+        _tag = tag is null ? "" : $" [{tag}]";
         try
         {
             if (File.Exists(_path) && new FileInfo(_path).Length > 5 * 1024 * 1024)
@@ -30,7 +33,9 @@ public static class Log
         {
             try
             {
-                File.AppendAllText(_path, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {level} {message}{Environment.NewLine}");
+                // Shared, so two copies of the app open at once can both write.
+                using var file = new FileStream(_path, FileMode.Append, FileAccess.Write, FileShare.ReadWrite | FileShare.Delete);
+                file.Write(System.Text.Encoding.UTF8.GetBytes($"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} {level}{_tag} {message}{Environment.NewLine}"));
             }
             catch (IOException)
             {
