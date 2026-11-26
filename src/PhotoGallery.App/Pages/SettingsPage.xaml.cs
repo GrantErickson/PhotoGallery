@@ -18,6 +18,7 @@ public sealed partial class SettingsPage : Page
         App.Services.PhotoText.Completed += _ => OnTranscriptionChanged();
         App.Services.Similar.StateChanged += OnTranscriptionChanged;
         App.Services.PlacesOnline.StateChanged += OnTranscriptionChanged;
+        App.Services.Compression.StateChanged += OnTranscriptionChanged;
         App.Services.Remote.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshRemote);
         App.Services.PeopleChanges.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshPeopleChanges);
     }
@@ -68,6 +69,8 @@ public sealed partial class SettingsPage : Page
         var runtime = service.Runtime is { } r ? $" · running on {(r == "Cpu" ? "the CPU" : $"the GPU ({r})")}" : "";
         TranscriptStatsText.Text = $"{done:N0} of {total:N0} videos done, {withSpeech:N0} with speech · {service.Status}{runtime}";
 
+        await RefreshCompressionAsync();
+
         var ocr = App.Services.PhotoText;
         var (read, photos, withText) = await Task.Run(App.Services.PhotoTexts.GetProgress);
         PhotoTextStatsText.Text = !ocr.IsAvailable
@@ -101,6 +104,26 @@ public sealed partial class SettingsPage : Page
         UtilityStatsText.Text = scorable == 0 ? ""
             : $"{scored:N0} of {scorable:N0} compared photos checked for utility shots · {utility:N0} found" +
               (scored < scorable && !similar.IsWorking && App.Services.Settings.FindSimilarInBackground ? " · checking…" : "");
+    }
+
+    private async Task RefreshCompressionAsync()
+    {
+        var compression = App.Services.Compression;
+        var (totals, failures, tools) = await Task.Run(() =>
+            (App.Services.Compressions.GetTotals(), App.Services.Compressions.GetRecentFailures(5), compression.FindTools()));
+        var parts = new List<string>();
+        if (tools is null) parts.Add($"FFmpeg isn't installed: in a terminal, {PhotoGallery.Core.Compression.FfmpegTools.InstallCommand}");
+        parts.Add(totals.Compressed == 0
+            ? "No videos compressed yet"
+            : $"{totals.Compressed:N0} {(totals.Compressed == 1 ? "video" : "videos")} compressed: {Format.FileSize(totals.OriginalBytes)} → {Format.FileSize(totals.NewBytes)}, {Format.FileSize(totals.SavedBytes)} saved");
+        if (totals.Waiting > 0) parts.Add($"{totals.Waiting:N0} waiting");
+        if (compression.CurrentName is { } name) parts.Add($"compressing {name} ({compression.CurrentProgress:P0})");
+        else if (totals.Waiting > 0 && !App.Services.OwnsBackgroundWork) parts.Add("the other open copy of Photo Gallery compresses them");
+        if (totals.LeftAsIs > 0) parts.Add($"{totals.LeftAsIs:N0} left as they were");
+        if (totals.Failed > 0) parts.Add($"{totals.Failed:N0} couldn't be compressed");
+        CompressStatsText.Text = string.Join(" · ", parts);
+        CompressProblemsText.Text = string.Join("\n", failures.Select(f => $"{f.FileName}: {f.Note}"));
+        CompressProblemsText.Visibility = failures.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnPoiToggled(object sender, RoutedEventArgs e)

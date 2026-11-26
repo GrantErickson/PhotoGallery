@@ -13,6 +13,10 @@ public sealed class IndexingService(AppServices services)
     private LibraryWatcher? _watcher;
     private Task? _running;
     private bool _pending;
+    /// <summary>Holds on indexing (<see cref="HoldAsync"/>); runs asked for meanwhile wait until the last is let go.</summary>
+    private int _holds;
+    /// <summary>The run loop is going (set and cleared under the gate, unlike the task's own completion).</summary>
+    private bool _looping;
     private CancellationTokenSource _warmCts = new();
 
     public event Action<IndexProgress>? ProgressChanged;
@@ -62,12 +66,59 @@ public sealed class IndexingService(AppServices services)
         }
         lock (_gate)
         {
-            if (_running is { IsCompleted: false })
+            if (_looping && _running is { IsCompleted: false } || _holds > 0) // (a loop that died unexpectedly is restarted)
             {
                 _pending = true;
                 return;
             }
+            _looping = true;
             _running = Task.Run(RunLoopAsync);
+        }
+    }
+
+    /// <summary>
+    /// Keeps the indexer from reading the library (waiting for a run in progress to finish) until the result is disposed:
+    /// for a file being swapped for a compressed copy, which it mustn't read halfway. Runs asked for meanwhile happen after.
+    /// </summary>
+    public async Task<IDisposable> HoldAsync(CancellationToken ct)
+    {
+        Task? running;
+        lock (_gate)
+        {
+            _holds++;
+            running = _running;
+        }
+        try
+        {
+            if (running is not null) await running.WaitAsync(ct);
+        }
+        catch
+        {
+            Release();
+            throw;
+        }
+        return new Hold(this);
+    }
+
+    private void Release()
+    {
+        bool resume;
+        lock (_gate)
+        {
+            _holds--;
+            resume = _holds == 0 && _pending;
+            if (resume) _pending = false;
+        }
+        if (resume) RequestIndex();
+    }
+
+    private sealed class Hold(IndexingService owner) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0) owner.Release();
         }
     }
 
@@ -106,8 +157,14 @@ public sealed class IndexingService(AppServices services)
             {
                 if (!_pending)
                 {
+                    _looping = false;
                     _warmCts = new CancellationTokenSource();
                     _ = Task.Run(() => WarmThumbnailsAsync(_warmCts.Token));
+                    return;
+                }
+                if (_holds > 0)
+                {
+                    _looping = false; // still pending: the run starts when the hold is let go
                     return;
                 }
                 _pending = false;

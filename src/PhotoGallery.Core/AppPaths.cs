@@ -15,6 +15,8 @@ public sealed class AppPaths(string root)
     public string TokenCache => Path.Combine(Root, "auth");
     /// <summary>Speech models (downloaded on first use; ~1.6 GB).</summary>
     public string Models => Path.Combine(Root, "models");
+    /// <summary>Videos being compressed (one at a time) before they're checked and put in the original's place.</summary>
+    public string Compression => Path.Combine(Root, "compress");
     public string Settings => Path.Combine(Root, "settings.json");
 
     public void EnsureCreated()
@@ -53,6 +55,8 @@ public sealed class AppSettings
     public bool ConfirmDelete { get; set; } = true;
     /// <summary>Make CLIP embeddings of the whole library in the background (Similar photos, searching by description).</summary>
     public bool FindSimilarInBackground { get; set; } = true;
+    /// <summary>FFmpeg's folder (or ffmpeg.exe), for compressing videos; null finds it on PATH or where winget put it.</summary>
+    public string? FfmpegPath { get; set; }
     /// <summary>Remote access (host): other computers on the network may open this library, with the passphrase.</summary>
     public bool RemoteEnabled { get; set; }
     public int RemotePort { get; set; } = 47813;

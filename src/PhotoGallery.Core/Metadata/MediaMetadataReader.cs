@@ -31,8 +31,10 @@ public sealed class MediaMetadata
 /// <summary>Extracts the metadata the gallery indexes. Never throws for a bad file; returns what it could read.</summary>
 public static class MediaMetadataReader
 {
-    public static MediaMetadata Read(string path, MediaKind kind)
+    /// <param name="fileName">The name to take a date from when the file has none (a copy being checked goes by the original's).</param>
+    public static MediaMetadata Read(string path, MediaKind kind, string? fileName = null)
     {
+        fileName ??= Path.GetFileName(path);
         var result = new MediaMetadata();
         try
         {
@@ -47,9 +49,9 @@ public static class MediaMetadataReader
             // Corrupt or unsupported: fall through to the name/mtime date below.
         }
 
-        if (result.Taken is null && FileNameDates.Parse(Path.GetFileName(path)) is { } fromName && IsPlausible(fromName))
+        if (result.Taken is null && FileNameDates.Parse(fileName) is { } fromName && IsPlausible(fromName))
             (result.Taken, result.DateSource) = (fromName, DateSource.FileName);
-        else if (result is { Taken: { } taken, UtcOffset: null } && FileNameDates.ParseUtc(Path.GetFileName(path)) is { } utc)
+        else if (result is { Taken: { } taken, UtcOffset: null } && FileNameDates.ParseUtc(fileName) is { } utc)
             result.UtcOffset = OffsetBetween(taken, utc);
         return result;
     }

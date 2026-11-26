@@ -353,6 +353,20 @@ public sealed class GalleryDatabase
         // really taken, so photos from people in different time zones aren't lined up by their clocks' hours. Filled
         // by re-reading every file once (LibraryIndexer.MetadataVersion 3).
         "ALTER TABLE Media ADD COLUMN UtcOffset INTEGER;",
+        // v22: videos to compress in place, and what became of them. State: 0 waiting, 1 compressed (OriginalSize →
+        // NewSize), 2 left as it was (Note says why: already compact, slow motion…), 3 failed (Note says why).
+        """
+        CREATE TABLE Compressions (
+            MediaId      INTEGER PRIMARY KEY REFERENCES Media(Id) ON DELETE CASCADE,
+            State        INTEGER NOT NULL,
+            Queued       INTEGER NOT NULL,
+            Finished     INTEGER,
+            OriginalSize INTEGER,
+            NewSize      INTEGER,
+            Note         TEXT
+        );
+        CREATE INDEX IX_Compressions_Waiting ON Compressions(Queued) WHERE State = 0;
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

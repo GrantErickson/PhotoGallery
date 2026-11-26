@@ -618,6 +618,14 @@ public sealed partial class GalleryView : UserControl
             {
                 if (S.Media.GetPath(state.Item.Id) is { } path) System.Diagnostics.Process.Start("explorer.exe", $"/select,\"{path}\"");
             }));
+        var videos = CountVideos(ids);
+        if (videos > 0)
+        {
+            var compress = MenuItem(videos == 1 ? "Compress video…" : $"Compress {videos:N0} videos…", Symbol.Video,
+                () => _ = Compressing.QueueAsync(XamlRoot, ids));
+            ToolTipService.SetToolTip(compress, "Make them smaller where they are, keeping their date, place and other details");
+            menu.Items.Add(compress);
+        }
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(MenuItem(ids.Count == 1 ? "Delete" : $"Delete {ids.Count:N0}", Symbol.Delete, () => _ = DeleteAsync(ids)));
         menu.ShowAt(tile, e.GetPosition(tile));
@@ -957,6 +965,9 @@ public sealed partial class GalleryView : UserControl
         FilterBar.Visibility = multi || !_showFilterBar ? Visibility.Collapsed : Visibility.Visible;
         if (multi) CountText.Text = $"{count:N0} selected";
         else CountText.Text = _items.Count == 1 ? "1 item" : $"{_items.Count:N0} items";
+        CompressButton.Visibility = multi && Grid.SelectedItems.OfType<MediaSummary>().Any(i => i.Kind == PhotoGallery.Core.Media.MediaKind.Video)
+            ? Visibility.Visible
+            : Visibility.Collapsed;
     }
 
     private void OnClearSelection(object sender, RoutedEventArgs e) => Grid.SelectedItems.Clear();
@@ -1056,6 +1067,14 @@ public sealed partial class GalleryView : UserControl
     }
 
     private void OnTrackSelection(object sender, RoutedEventArgs e) => ShowTrack(SelectedIds());
+
+    private void OnCompressSelection(object sender, RoutedEventArgs e) => _ = Compressing.QueueAsync(XamlRoot, SelectedIds());
+
+    private int CountVideos(IReadOnlyCollection<long> ids)
+    {
+        var chosen = ids as ISet<long> ?? ids.ToHashSet();
+        return _items.Count(i => i.Kind == PhotoGallery.Core.Media.MediaKind.Video && chosen.Contains(i.Id));
+    }
 
     /// <summary>The map, showing where these were taken in order.</summary>
     private static void ShowTrack(IReadOnlyList<long> ids) =>

@@ -29,6 +29,16 @@ public static class Format
         return t.TotalHours >= 1 ? t.ToString(@"h\:mm\:ss") : t.ToString(@"m\:ss");
     }
 
+    /// <summary>A rough length of time: "a few minutes", "40 minutes", "2 hours", "9½ hours".</summary>
+    public static string Roughly(TimeSpan t) => t.TotalMinutes switch
+    {
+        < 5 => "a few minutes",
+        < 55 => $"{Math.Round(t.TotalMinutes / 5) * 5:0} minutes",
+        < 90 => "an hour",
+        < 600 => Math.Round(t.TotalHours * 2) / 2 is var h && h % 1 != 0 ? $"{Math.Floor(h):0}½ hours" : $"{t.TotalHours:0} hours",
+        _ => $"{t.TotalHours:0} hours",
+    };
+
     public static string FileSize(long bytes) => bytes switch
     {
         >= 1L << 30 => $"{bytes / (double)(1L << 30):F1} GB",

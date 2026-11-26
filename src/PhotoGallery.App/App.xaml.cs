@@ -51,6 +51,7 @@ public partial class App : Application
         {
             Clipboard.KeepAfterExit();
             _services.Transcription.Shutdown();
+            _services.Compression.Shutdown(); // the video being compressed is done again next time
             Task.Run(_services.Remote.StopAsync).Wait(TimeSpan.FromSeconds(3)); // off the UI thread: its awaits would need it
             _services.Similar.Dispose();
             _services.Thumbnails.Dispose();
@@ -77,6 +78,7 @@ public partial class App : Application
         services.Sharpness.Start();
         services.Similar.Start();
         services.PlacesOnline.Start();
+        services.Compression.Start();
     }
 
     /// <summary>Another copy of the app open on the same data does the background work: this one takes over when it closes.</summary>

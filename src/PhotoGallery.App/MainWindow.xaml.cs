@@ -35,6 +35,8 @@ public sealed partial class MainWindow : Window
         indexing.ProgressChanged += p => DispatcherQueue.TryEnqueue(() => OnIndexProgress(p));
         indexing.StatusChanged += s => DispatcherQueue.TryEnqueue(() => ShowStatus(s ?? "", sticky: true));
         App.Services.CloudSync.StatusChanged += s => DispatcherQueue.TryEnqueue(() => ShowStatus(s, sticky: true));
+        App.Services.Compression.StateChanged += () => DispatcherQueue.TryEnqueue(ShowCompression);
+        App.Services.Compression.Finished += run => DispatcherQueue.TryEnqueue(() => ShowStatus(CompressionSummary(run), sticky: true));
 
         // A computer that only looks at another's library opens straight to it.
         if (App.Services.Settings is { RemoteOpenAtStart: true, RemoteComputer: not null }) Nav.SelectedItem = RemoteNavItem;
@@ -576,6 +578,46 @@ public sealed partial class MainWindow : Window
                 IndexProgress.Visibility = Visibility.Collapsed;
                 break;
         }
+    }
+
+    // ---------- Compressing videos ----------
+
+    private void ShowCompression()
+    {
+        var compression = App.Services.Compression;
+        var run = compression.Current;
+        CompressPanel.Visibility = compression.IsActive ? Visibility.Visible : Visibility.Collapsed;
+        if (!compression.IsActive) return;
+        CompressText.Text = compression.Problem ??
+            $"Compressing videos: {Math.Min(run.Done + 1, run.Total):N0} of {run.Total:N0}" +
+            (run.SavedBytes > 0 ? $" · {Format.FileSize(run.SavedBytes)} saved so far" : "");
+        CompressProgress.Value = compression.CurrentProgress;
+        CompressProgress.Visibility = compression.Problem is null ? Visibility.Visible : Visibility.Collapsed;
+        ToolTipService.SetToolTip(CompressText, compression.CurrentName);
+    }
+
+    private static string CompressionSummary(Services.CompressionService.Run run)
+    {
+        var text = run.Compressed switch
+        {
+            0 => "No videos were compressed",
+            1 => $"Compressed 1 video: {Format.FileSize(run.OriginalBytes)} → {Format.FileSize(run.NewBytes)}, saving {Format.FileSize(run.SavedBytes)}",
+            _ => $"Compressed {run.Compressed:N0} videos: {Format.FileSize(run.OriginalBytes)} → {Format.FileSize(run.NewBytes)}, saving {Format.FileSize(run.SavedBytes)}",
+        };
+        if (run.LeftAsIs > 0) text += $" · {run.LeftAsIs:N0} left as they were";
+        if (run.Failed > 0) text += $" · {run.Failed:N0} couldn't be compressed (see Settings)";
+        return text;
+    }
+
+    private async void OnStopCompressing(object sender, RoutedEventArgs e)
+    {
+        var waiting = App.Services.Compression.Current.Waiting;
+        if (!await Dialogs.ConfirmAsync(Content.XamlRoot, "Stop compressing?",
+                (waiting > 0 ? $"The {waiting + 1:N0} videos not done yet are left as they are" : "The video being compressed is left as it is") +
+                "; the ones already done stay compressed.", "Stop"))
+            return;
+        App.Services.Compression.StopAll();
+        ShowCompression();
     }
 
     /// <summary>Shows a message in the status bar; non-sticky messages clear after a few seconds.</summary>

@@ -123,6 +123,23 @@ works out live in its own database.
 - **Blurry photos**, blurriest first. Turn on *Live* to see the ones whose video may have a sharper frame.
 - **Delete** from the gallery (Del, the selection bar, or right-click) or the viewer. When deleting several, the next
   photo is selected, so you can keep weeding.
+- **Compress videos** to save space here and in OneDrive. Find them (search, say, "all right" with *Exact words* and
+  the videos filter), select them (Ctrl+A for all), then right-click › Compress videos, or *Compress* on the
+  selection bar.
+  - The dialog shows the size now and about how much it saves (and why any are left as they are), before anything
+    starts.
+  - Videos become HEVC at up to 1080p and 30 frames a second (60 becomes 30, 4K becomes 1080p), with HDR kept;
+    Dolby Vision's extra layer and an iPhone's spatial audio track go. Phone videos of someone talking end up about
+    15% of their size; busier scenes less so.
+  - Each one is replaced where it is: same name, same folder, same file dates. Before it takes the original's place,
+    the copy is checked: the camera's metadata (date, time zone, place, camera, every tag) is copied over byte for
+    byte, and it must read back the same. Its transcript, tags, ratings and albums stay with it.
+  - Slow-motion videos, Live Photo videos, ones only in OneDrive, and ones that wouldn't save at least 15% are left as
+    they are. OneDrive keeps the previous version in its version history for a while.
+  - It runs in the background, one video at a time, below normal priority; the status bar shows how far it's got and
+    how much it has saved, and *Stop* stops it. Closing the app pauses it until next time. Settings › Video compression
+    shows the totals and anything that couldn't be done; the viewer's details say what a video was compressed from.
+  - Needs FFmpeg (`winget install Gyan.FFmpeg`).
 
 ### OneDrive
 - **Sign in** (Settings) to read OneDrive's tags, categories and places, and to open photos on OneDrive.com. This uses
@@ -201,6 +218,7 @@ works out live in its own database.
   Microsoft Store.
 - Optional but recommended: a graphics card with current drivers. Transcripts use Vulkan and similar photos use
   DirectML; without one they run on the CPU, much more slowly.
+- Optional: [FFmpeg](https://www.gyan.dev/ffmpeg/builds/) for compressing videos (`winget install Gyan.FFmpeg`).
 - Disk space: about 2.5 GB for the AI models, and about 25 KB of thumbnails plus 4 KB of database per photo (for
   250,000 photos: about 6 GB of thumbnails and a 1 GB database).
 
@@ -272,7 +290,8 @@ dotnet run --project src/PhotoGallery.App
 | Remote (web) | **/** or **Ctrl+E** search · grid: **Ctrl+A** select all, **Del** delete, **Esc** clear · viewer: **←/→**, **Space** play Live Photo, **1–5** rate, **0** clear, **I** info, **F** faces, **T** text, **+/−** zoom, **E** edit, **,** / **.** frames, **S** save frame, **Del** delete, **Esc** close · editor: **[** / **]** rotate, **Ctrl+S** save as copy |
 
 ### Your data
-The database, thumbnail and video caches, AI models, settings and `app.log` live in `%LocalAppData%\PhotoGallery`.
+The database, thumbnail and video caches, AI models, settings, `app.log` and videos being compressed (`compress`) live in
+`%LocalAppData%\PhotoGallery`.
 Deleting that folder resets the app; your photos aren't touched. Caches are never kept inside a OneDrive folder.
 
 ## Project layout
@@ -285,7 +304,7 @@ Deleting that folder resets the app; your photos aren't touched. Caches are neve
 | `src/PhotoGallery.Speakers` | Who's speaking in video transcripts (sherpa-onnx), a separate process so its ONNX Runtime doesn't meet Windows' own |
 | `src/PhotoGallery.Remote` | Remote access: the HTTPS server (Kestrel) and the web app it serves (`web/`) |
 | `tests/PhotoGallery.Core.Tests` | xUnit v3 tests (`dotnet test --project tests/PhotoGallery.Core.Tests`) |
-| `tools/PhotoGallery.Cli` | Headless indexing, stats, a thumbnail benchmark and a remote access check (`dotnet run --project tools/PhotoGallery.Cli -- stats`) |
+| `tools/PhotoGallery.Cli` | Headless indexing, stats, a thumbnail benchmark, a remote access check, and `compress-check` (compresses copies of videos into a folder and runs the same checks, never touching the originals) (`dotnet run --project tools/PhotoGallery.Cli -- stats`) |
 | `tools/remote-testing` | The message channel for testing remote access from another computer |
 | `tools/Install.ps1` | Installs or updates the everyday copy (`PhotoGallery.bat install`) |
 | `tools/icons` | The app icon's SVGs, and `MakeIcons.cs`, which renders the `.ico` and the web icons from them (`dotnet run tools/icons/MakeIcons.cs`) |

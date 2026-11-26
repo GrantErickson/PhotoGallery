@@ -49,6 +49,8 @@ public sealed class AppServices
         Sharpness = new SharpnessService(this);
         Similar = new EmbeddingService(this);
         PlacesOnline = new PoiService(this);
+        Compressions = new CompressionRepository(Database);
+        Compression = new CompressionService(this);
         Remote = new RemoteAccessService(this);
         Media.Removed += ForgetRemoved;
     }
@@ -118,6 +120,9 @@ public sealed class AppServices
     public OneDriveLiveVideoClient LiveVideo { get; }
     public OneDrivePeopleClient PeopleOnline { get; }
     public IndexingService Indexing { get; }
+    /// <summary>Videos to compress in place, and what became of them.</summary>
+    public CompressionRepository Compressions { get; }
+    public CompressionService Compression { get; }
 
     public void SaveSettings() => Settings.Save(Paths);
 }

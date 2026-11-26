@@ -7,6 +7,7 @@
 //   dotnet run --project tools/PhotoGallery.Cli -- remote-check <computer> [--code "XXXX XXXX XXXX XXXX"]
 //   dotnet run --project tools/PhotoGallery.Cli -- remove-root <folder>
 //   dotnet run --project tools/PhotoGallery.Cli -- utility-sample <embedder exe> <output folder>
+//   dotnet run --project tools/PhotoGallery.Cli -- compress-check <output folder> <video...>
 using System.Diagnostics;
 using PhotoGallery.Core;
 using PhotoGallery.Core.Cloud;
@@ -17,6 +18,8 @@ using PhotoGallery.Core.Media;
 
 // Checks another computer's remote access; needs (and touches) nothing of this computer's library.
 if (args.FirstOrDefault() == "remote-check") Environment.Exit(await PhotoGallery.Cli.RemoteCheck.RunAsync(args[1..]));
+// Compresses a copy of a video and checks it kept everything; never touches the video or the library.
+if (args.FirstOrDefault() == "compress-check") Environment.Exit(await PhotoGallery.Cli.CompressCheck.RunAsync(args[1..]));
 
 var paths = AppPaths.Default;
 paths.EnsureCreated();
@@ -133,7 +136,7 @@ switch (args.FirstOrDefault())
         break;
     }
     default:
-        Console.WriteLine("Commands: index [root...] | stats | thumbs [count] | motion <mediaId> | remote-check <computer> [--code ...] | remove-root <folder> | utility-sample <embedder exe> <output folder>");
+        Console.WriteLine("Commands: index [root...] | stats | thumbs [count] | motion <mediaId> | remote-check <computer> [--code ...] | remove-root <folder> | utility-sample <embedder exe> <output folder> | compress-check <output folder> <video...>");
         break;
 }
 

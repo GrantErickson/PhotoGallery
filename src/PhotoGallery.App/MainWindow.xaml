@@ -132,9 +132,17 @@
             <Grid.ColumnDefinitions>
                 <ColumnDefinition Width="*" />
                 <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <TextBlock x:Name="StatusText" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-            <ProgressBar x:Name="IndexProgress" Grid.Column="1" Width="200" Visibility="Collapsed" VerticalAlignment="Center" />
+            <!-- Videos being compressed in the background -->
+            <StackPanel x:Name="CompressPanel" Grid.Column="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed" VerticalAlignment="Center">
+                <TextBlock x:Name="CompressText" Style="{StaticResource CaptionTextBlockStyle}" VerticalAlignment="Center" />
+                <ProgressBar x:Name="CompressProgress" Width="120" Maximum="1" VerticalAlignment="Center" />
+                <HyperlinkButton Content="Stop" Click="OnStopCompressing" Padding="4,0" FontSize="12" VerticalAlignment="Center"
+                                 ToolTipService.ToolTip="Stop compressing: the videos not done yet are left as they are" />
+            </StackPanel>
+            <ProgressBar x:Name="IndexProgress" Grid.Column="2" Width="200" Visibility="Collapsed" VerticalAlignment="Center" />
         </Grid>
 
         <!-- Viewer overlay -->

@@ -179,10 +179,11 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
         return item;
     }
 
-    internal static MediaItem BuildItem(string path, long size, long modifiedTicks, MediaKind kind, bool onlineOnly = false)
+    /// <param name="contentPath">Where to read the content from instead (a compressed copy about to take the file's place).</param>
+    internal static MediaItem BuildItem(string path, long size, long modifiedTicks, MediaKind kind, bool onlineOnly = false, string? contentPath = null)
     {
         // Never read a cloud-only placeholder: that would make OneDrive download the whole file.
-        var md = onlineOnly ? MediaMetadataReader.FromNameOnly(path) : MediaMetadataReader.Read(path, kind);
+        var md = onlineOnly ? MediaMetadataReader.FromNameOnly(path) : MediaMetadataReader.Read(contentPath ?? path, kind, Path.GetFileName(path));
         var taken = md.Taken ?? new DateTime(modifiedTicks, DateTimeKind.Utc).ToLocalTime();
         return new MediaItem
         {

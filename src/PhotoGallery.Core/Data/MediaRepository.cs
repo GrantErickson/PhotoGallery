@@ -145,6 +145,32 @@ public sealed class MediaRepository(GalleryDatabase database)
             """, new { item.Id, item.FileName, folderPath, item.CameraMake, item.CameraModel, item.FileSize, item.FileModified }, tx);
     }
 
+    /// <summary>
+    /// The file is about to be replaced by one with the same picture and sound in less space (a compressed video): the row
+    /// takes on the new size and date, and what was worked out from the old file (transcript, text, what it looks like)
+    /// stays valid for it, so nothing is done again. Hashes of the bytes are dropped. False, with nothing changed, if
+    /// the row isn't at the old size and date any more.
+    /// </summary>
+    public bool CarryOverFileChange(long id, long oldSize, long oldModified, long newSize, long newModified)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        var args = new { id, oldSize, oldModified, newSize, newModified };
+        if (db.Execute(
+                """
+                UPDATE Media SET FileSize = @newSize, FileModified = @newModified, QuickHash = NULL, PerceptualHash = NULL
+                WHERE Id = @id AND FileSize = @oldSize AND FileModified = @oldModified
+                """, args, tx) == 0)
+            return false;
+        foreach (var table in new[] { "Transcripts", "PhotoText", "Embeddings" })
+            db.Execute($"""
+                UPDATE {table} SET FileSize = @newSize, FileModified = @newModified
+                WHERE MediaId = @id AND FileSize = @oldSize AND FileModified = @oldModified
+                """, args, tx);
+        tx.Commit();
+        return true;
+    }
+
     /// <summary>Takes items out of the library (their tags, faces, album entries and so on go with them).</summary>
     public void Remove(IReadOnlyCollection<long> ids)
     {

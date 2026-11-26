@@ -215,7 +215,10 @@ public sealed partial class ViewerControl : UserControl
         TakenText.Text = item.TakenLocal.ToString("dddd, MMMM d, yyyy  h:mm tt", CultureInfo.CurrentCulture) +
                          (item.DateSource == DateSource.FileModified ? "  (file date)" : "");
         FileText.Text = $"{Format.FileSize(item.FileSize)}" + (item.Width > 0 ? $" · {item.Width:N0} × {item.Height:N0}" : "") +
-                        (item.Kind == MediaKind.Video && item.DurationMs > 0 ? $" · {Format.Duration(item.DurationMs)}" : "");
+                        (item.Kind == MediaKind.Video && item.DurationMs > 0 ? $" · {Format.Duration(item.DurationMs)}" : "") +
+                        (item.Kind == MediaKind.Video && S.Compressions.Get(item.Id) is { State: CompressionState.Compressed, OriginalSize: { } was }
+                            ? $" · compressed from {Format.FileSize(was)}"
+                            : "");
         FolderText.Text = Path.GetDirectoryName(item.Path);
 
         var camera = string.Join(" ", new[] { item.CameraMake, item.CameraModel }.Where(s => !string.IsNullOrWhiteSpace(s)).Distinct());

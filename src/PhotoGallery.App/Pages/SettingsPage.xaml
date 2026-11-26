@@ -90,6 +90,15 @@
             </StackPanel>
 
             <StackPanel Spacing="8">
+                <TextBlock Text="Video compression" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Text="Makes videos smaller where they are, to save space on this PC and in OneDrive. Find them (search, or show only videos), select them (Ctrl+A for all), then right-click › Compress videos, or Compress on the bar above the selection. They're made HEVC at up to 1080p and 30 frames a second, with HDR kept; the date, place, camera and other details stay in each file exactly as the camera wrote them, and transcripts, tags and ratings stay with them. A copy is checked before it takes the original's place, and one that wouldn't save at least 15% isn't used. It runs on this PC with FFmpeg, one video at a time; nothing is uploaded except the smaller file, by OneDrive." />
+                <TextBlock x:Name="CompressStatsText" TextWrapping="Wrap" />
+                <TextBlock x:Name="CompressProblemsText" TextWrapping="Wrap" IsTextSelectionEnabled="True" Visibility="Collapsed"
+                           Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            </StackPanel>
+
+            <StackPanel Spacing="8">
                 <TextBlock Text="Text in photos" Style="{StaticResource SubtitleTextBlockStyle}" />
                 <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            Text="Text in photos and screenshots (signs, receipts, documents, whiteboards) is read on this PC with Windows' built-in OCR, shown under Details and searchable. Screenshots and photos OneDrive filed as text are read first." />

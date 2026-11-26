@@ -131,6 +131,8 @@
                         </MenuFlyout>
                     </AppBarButton.Flyout>
                 </AppBarButton>
+                <AppBarButton x:Name="CompressButton" Icon="Video" Label="Compress" Click="OnCompressSelection" Visibility="Collapsed"
+                              ToolTipService.ToolTip="Make the selected videos smaller where they are, keeping their date, place and other details" />
                 <AppBarButton Icon="Map" Label="Map">
                     <AppBarButton.Flyout>
                         <MenuFlyout>
