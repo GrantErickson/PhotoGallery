@@ -46,13 +46,11 @@ public sealed class OneDriveWebUnavailableException(string message) : Exception(
 /// </summary>
 public sealed class OneDrivePeopleClient(IOneDriveWebToken token, HttpMessageHandler? handler = null)
 {
-    private const string ApiHost = "my.microsoftpersonalcontent.com";
-    private const string ApiRoot = $"https://{ApiHost}/_api/v2.1";
+    private const string ApiRoot = OneDriveWebApi.Root;
     /// <summary>The photo listing only accepts these selections (fewer fields → 400).</summary>
     private const string PhotoFields = "id,name,parentReference,image,photo,cTag,lastModifiedDateTime,fileSystemInfo,createdDateTime,size";
     private const string FacesExpand = "detectedEntities(expand=recognizedEntity)";
-    private static readonly HttpClient Shared = new() { Timeout = TimeSpan.FromMinutes(2) };
-    private readonly HttpClient Http = handler is null ? Shared : new HttpClient(handler);
+    private readonly OneDriveWebApi _api = new(token, handler, "people API", "Connect OneDrive in Settings to read people from OneDrive.");
 
     public bool IsConnected => token.IsConnected;
 
@@ -206,68 +204,11 @@ public sealed class OneDrivePeopleClient(IOneDriveWebToken token, HttpMessageHan
     private static double? Num(JsonElement e, string name) =>
         e.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number ? v.GetDouble() : null;
 
-    /// <summary>The continuation link, only if it stays on the API host (the token is never sent anywhere else).</summary>
-    private static string? NextLink(JsonElement root)
-    {
-        if (Str(root, "@odata.nextLink") is not { } link) return null;
-        return Uri.TryCreate(link, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps &&
-               string.Equals(uri.Host, ApiHost, StringComparison.OrdinalIgnoreCase)
-            ? link
-            : throw new InvalidDataException($"OneDrive returned a continuation link to an unexpected host ({uri?.Host}).");
-    }
+    private static string? NextLink(JsonElement root) => OneDriveWebApi.NextLink(root);
 
-    private Task<JsonDocument> GetJsonAsync(string url, CancellationToken ct) => SendAsync(HttpMethod.Get, url, null, ct);
+    private Task<JsonDocument> GetJsonAsync(string url, CancellationToken ct) => _api.GetJsonAsync(url, ct);
 
-    /// <summary>
-    /// A request to the API host with the web session's Authorization header; <paramref name="body"/> goes as JSON.
-    /// Retried after a refreshed sign-in, and while OneDrive is busy (then it wasn't applied, so a change can be
-    /// sent again).
-    /// </summary>
-    private async Task<JsonDocument> SendAsync(HttpMethod method, string url, object? body, CancellationToken ct)
-    {
-        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) || !string.Equals(uri.Host, ApiHost, StringComparison.OrdinalIgnoreCase))
-            throw new InvalidOperationException("OneDrive's people API is only called on its own host.");
-        for (var attempt = 1; ; attempt++)
-        {
-            var auth = await token.GetAsync(forceRefresh: attempt == 2, ct)
-                       ?? throw new OneDriveWebUnavailableException("Connect OneDrive in Settings to read people from OneDrive.");
-            using var request = new HttpRequestMessage(method, url);
-            request.Headers.TryAddWithoutValidation("Authorization", auth);
-            request.Headers.TryAddWithoutValidation("Accept", "application/json");
-            if (body is not null) request.Content = JsonContent.Create(body);
-            using var response = await Http.SendAsync(request, HttpCompletionOption.ResponseContentRead, ct);
-            switch (response.StatusCode)
-            {
-                case HttpStatusCode.Unauthorized when attempt == 1:
-                    continue; // token expired: refresh once and retry
-                case HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden:
-                    throw new OneDriveWebUnavailableException("OneDrive refused the web session; sign in again in Settings.");
-                case HttpStatusCode.TooManyRequests or HttpStatusCode.ServiceUnavailable or HttpStatusCode.BadGateway or HttpStatusCode.GatewayTimeout
-                    when attempt < 5:
-                    var wait = response.Headers.RetryAfter?.Delta ?? TimeSpan.FromSeconds(10 * attempt);
-                    Log.Info($"OneDrive people API busy ({(int)response.StatusCode}); waiting {wait.TotalSeconds:0}s");
-                    await Task.Delay(wait, ct);
-                    continue;
-            }
-            if (!response.IsSuccessStatusCode)
-                throw new HttpRequestException($"OneDrive people API returned {(int)response.StatusCode}{await ErrorMessageAsync(response, ct)}.", null, response.StatusCode);
-            return await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-        }
-    }
-
-    /// <summary>OneDrive's own explanation of an error (<c>{"error":{"message":…}}</c>), if it gave one.</summary>
-    private static async Task<string> ErrorMessageAsync(HttpResponseMessage response, CancellationToken ct)
-    {
-        try
-        {
-            using var json = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
-            return json.RootElement.TryGetProperty("error", out var error) && Str(error, "message") is { Length: > 0 } message
-                ? $": {(message.Length > 200 ? message[..200] + "…" : message)}"
-                : "";
-        }
-        catch (JsonException)
-        {
-            return "";
-        }
-    }
+    /// <summary>A request to the API host (see <see cref="OneDriveWebApi"/>); <paramref name="body"/> goes as JSON.</summary>
+    private Task<JsonDocument> SendAsync(HttpMethod method, string url, object? body, CancellationToken ct) =>
+        _api.SendAsync(method, url, body is null ? null : () => JsonContent.Create(body), null, ct);
 }

@@ -21,6 +21,10 @@ public sealed partial class SettingsPage : Page
         App.Services.Compression.StateChanged += OnTranscriptionChanged;
         App.Services.Remote.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshRemote);
         App.Services.PeopleChanges.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshPeopleChanges);
+        App.Services.Publishing.StateChanged += () => DispatcherQueue.TryEnqueue(async () =>
+        {
+            if (IsLoaded) await RefreshPublishAsync();
+        });
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)
@@ -40,7 +44,12 @@ public sealed partial class SettingsPage : Page
         RemoteChangesSwitch.IsOn = App.Services.Settings.RemoteAllowChanges;
         RemotePortBox.Value = App.Services.Settings.RemotePort;
         RefreshRemote();
+        PublishCaptionsSwitch.IsOn = App.Services.Settings.PublishCaptions;
+        PublishTagsSwitch.IsOn = App.Services.Settings.PublishTags;
+        PublishAlbumsSwitch.IsOn = App.Services.Settings.PublishAlbums;
+        PublishFavoritesChoice.SelectedIndex = App.Services.Settings.PublishFavoritesMinStars is var stars and >= 1 and <= 5 ? 6 - stars : 0;
         _loadingSwitch = false;
+        await RefreshPublishAsync();
         await RefreshTranscriptsAsync();
         var services = App.Services;
         PathsText.Text = $"Database: {services.Paths.Database}\nThumbnails: {services.Paths.Thumbnails}";
@@ -312,6 +321,67 @@ public sealed partial class SettingsPage : Page
             (refused > 0 ? $"OneDrive refused {Changes(refused)} made here{(error is null ? "" : $" ({error})")}." : "");
         PeopleChangesText.Visibility = waiting + refused > 0 ? Visibility.Visible : Visibility.Collapsed;
         RefusedPanel.Visibility = refused > 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private void OnPublishToggled(object sender, RoutedEventArgs e) => OnPublishChanged();
+
+    private void OnPublishFavoritesChanged(object sender, SelectionChangedEventArgs e) => OnPublishChanged();
+
+    private async void OnPublishChanged()
+    {
+        if (_loadingSwitch) return;
+        var settings = App.Services.Settings;
+        settings.PublishCaptions = PublishCaptionsSwitch.IsOn;
+        settings.PublishTags = PublishTagsSwitch.IsOn;
+        settings.PublishAlbums = PublishAlbumsSwitch.IsOn;
+        settings.PublishFavoritesMinStars = PublishFavoritesChoice.SelectedIndex is var index and > 0 ? 6 - index : 0;
+        App.Services.SaveSettings();
+        App.Services.Publishing.Nudge();
+        await RefreshPublishAsync();
+    }
+
+    private void OnPublishNow(object sender, RoutedEventArgs e) => App.Services.Publishing.Nudge();
+
+    private async void OnPublishRetry(object sender, RoutedEventArgs e)
+    {
+        await Task.Run(App.Services.Published.RetryRefused);
+        App.Services.Publishing.Nudge();
+        await RefreshPublishAsync();
+    }
+
+    /// <summary>What's in OneDrive from here, what's still to go, and anything OneDrive turned down.</summary>
+    private async Task RefreshPublishAsync()
+    {
+        var services = App.Services;
+        var publishing = services.Publishing;
+        var options = publishing.Options;
+        var status = await Task.Run(services.Published.GetStatus);
+        var lines = new List<string>();
+        var done = new List<string>();
+        if (status.Captions > 0) done.Add($"{status.Captions:N0} {(status.Captions == 1 ? "video has" : "videos have")} captions");
+        if (status.TaggedItems > 0) done.Add($"{status.TaggedItems:N0} {(status.TaggedItems == 1 ? "photo has" : "photos have")} tags from here");
+        if (status.Albums > 0) done.Add($"{status.Albums:N0} {(status.Albums == 1 ? "album" : "albums")}");
+        if (status.Favorites > 0) done.Add($"{status.Favorites:N0} {(status.Favorites == 1 ? "favorite" : "favorites")}");
+        if (done.Count > 0) lines.Add($"In OneDrive from here: {string.Join(", ", done)}.");
+        if (options.Captions && status.CaptionsToGo > 0)
+        {
+            // About two seconds' wait and a second of OneDrive's time for each.
+            var hours = status.CaptionsToGo * 3 / 3600.0;
+            lines.Add($"{status.CaptionsToGo:N0} {(status.CaptionsToGo == 1 ? "video's captions" : "videos' captions")} to go" +
+                      (hours >= 1 ? $" (about {hours:0} {(hours < 1.5 ? "hour" : "hours")})." : "."));
+        }
+        if (options.Any)
+        {
+            if (!services.OwnsBackgroundWork) lines.Add("The other open copy of Photo Gallery publishes.");
+            else if (!services.WebSession.IsConnected) lines.Add("Waiting for OneDrive: connect it above, under Live Photos and people.");
+            else lines.Add(publishing.Problem ?? (publishing.IsWorking ? "Publishing…" : "Up to date; looks again every few minutes."));
+        }
+        if (status.Refused > 0)
+            lines.Add($"OneDrive turned down {status.Refused:N0}{(status.LastRefusal is { } why ? $" (most recently: {why})" : "")}.");
+        PublishStatusText.Text = string.Join("\n", lines);
+        PublishStatusText.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        PublishNowButton.IsEnabled = options.Any && publishing.IsStarted;
+        PublishRetryButton.Visibility = status.Refused > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void OnRetryPeopleChanges(object sender, RoutedEventArgs e)

@@ -1,0 +1,298 @@
+using Dapper;
+
+namespace PhotoGallery.Core.Data;
+
+/// <summary>A video whose captions should be in OneDrive but aren't (or are out of date), with what was published before.</summary>
+public sealed class CaptionJob
+{
+    public long MediaId { get; init; }
+    public string ItemId { get; init; } = "";
+    public string FileName { get; init; } = "";
+    public long FileSize { get; init; }
+    public long FileModified { get; init; }
+    public string TranscriptUtc { get; init; } = "";
+    public string? Language { get; init; }
+    public string Segments { get; init; } = "[]";
+    public string? OldItemId { get; init; }
+    public string? OldTrackId { get; init; }
+    public string? OldTranscriptUtc { get; init; }
+}
+
+/// <summary>Something published to (or wanted in) OneDrive for one photo: a tag name, a favorite, a caption track.</summary>
+public sealed class PublishedItem
+{
+    public long MediaId { get; init; }
+    public string ItemId { get; init; } = "";
+    /// <summary>The tag's name, or the caption track's id.</summary>
+    public string Name { get; init; } = "";
+}
+
+public sealed class AlbumWanted
+{
+    public long AlbumId { get; init; }
+    public string Name { get; init; } = "";
+    public long? CoverMediaId { get; init; }
+}
+
+/// <summary>A photo in an album here (wanted in OneDrive's), or one published to OneDrive's (with the album's own id for its copy).</summary>
+public sealed class AlbumMemberRow
+{
+    public long AlbumId { get; init; }
+    public long MediaId { get; init; }
+    public string ItemId { get; init; } = "";
+    public string FileName { get; init; } = "";
+    public long FileSize { get; init; }
+    public string? ChildId { get; set; }
+}
+
+public sealed record PublishedAlbum(long AlbumId, string OneDriveAlbumId, string Name, long? CoverMediaId);
+
+public sealed record PublishStatus(int Captions, int CaptionsToGo, int TaggedItems, int Favorites, int Albums, int Refused, string? LastRefusal);
+
+/// <summary>
+/// What should be in OneDrive (from the library) and what was published there (Settings › Publish to OneDrive), so
+/// <see cref="Cloud.OneDrivePublisher"/> sends only the difference and only ever changes what it put there.
+/// </summary>
+public sealed class PublishRepository(GalleryDatabase database)
+{
+    public const string CaptionKind = "caption", TagsKind = "tags", FavoriteKind = "favorite", AlbumKind = "album";
+
+    // ---------- Captions ----------
+
+    private const string CaptionsWanted =
+        """
+        FROM Transcripts t JOIN Media m ON m.Id = t.MediaId
+        LEFT JOIN PublishedCaptions p ON p.MediaId = m.Id
+        WHERE m.Kind = 2 AND m.OneDriveItemId IS NOT NULL AND t.Status = 0 AND t.Text <> ''
+          AND t.FileSize = m.FileSize AND t.FileModified = m.FileModified
+          AND (p.MediaId IS NULL OR p.ItemId <> m.OneDriveItemId OR p.TranscriptUtc <> t.CreatedUtc
+               OR p.FileSize <> m.FileSize OR p.FileModified <> m.FileModified)
+          AND NOT EXISTS (SELECT 1 FROM PublishRefusals r WHERE r.Kind = 'caption' AND r.Key = m.Id)
+        """;
+
+    /// <summary>
+    /// Videos with speech whose captions aren't in OneDrive as they should be, newest first; with
+    /// <paramref name="inAlbumsOnly"/>, only those in albums.
+    /// </summary>
+    public List<CaptionJob> GetCaptionsToPublish(int count, bool inAlbumsOnly = false)
+    {
+        using var db = database.Open();
+        return db.Query<CaptionJob>(
+            $"""
+            SELECT m.Id AS MediaId, m.OneDriveItemId AS ItemId, m.FileName, m.FileSize, m.FileModified, t.CreatedUtc AS TranscriptUtc,
+                   t.Language, t.Segments, p.ItemId AS OldItemId, p.TrackId AS OldTrackId, p.TranscriptUtc AS OldTranscriptUtc
+            {CaptionsWanted}
+              {(inAlbumsOnly ? "AND EXISTS (SELECT 1 FROM AlbumMedia am WHERE am.MediaId = m.Id)" : "")}
+            ORDER BY m.DateTaken DESC LIMIT @count
+            """, new { count }).AsList();
+    }
+
+    /// <summary>
+    /// Published captions whose transcript is gone, or (for the file as it is now) has no speech after all. One made for
+    /// an earlier version of the file is left until the transcript catches up.
+    /// </summary>
+    public List<PublishedItem> GetCaptionsToTakeBack()
+    {
+        using var db = database.Open();
+        return db.Query<PublishedItem>(
+            """
+            SELECT p.MediaId, p.ItemId, p.TrackId AS Name FROM PublishedCaptions p JOIN Media m ON m.Id = p.MediaId
+            LEFT JOIN Transcripts t ON t.MediaId = p.MediaId
+            WHERE (t.MediaId IS NULL OR (t.FileSize = m.FileSize AND t.FileModified = m.FileModified AND (t.Status <> 0 OR t.Text = '')))
+              AND NOT EXISTS (SELECT 1 FROM PublishRefusals r WHERE r.Kind = 'caption' AND r.Key = p.MediaId)
+            """).AsList();
+    }
+
+    /// <summary>The captions now in OneDrive for this video (an empty track id: nothing worth showing, so none).</summary>
+    public void SaveCaption(CaptionJob job, string trackId)
+    {
+        using var db = database.Open();
+        db.Execute(
+            """
+            INSERT OR REPLACE INTO PublishedCaptions (MediaId, ItemId, TrackId, TranscriptUtc, FileSize, FileModified)
+            VALUES (@MediaId, @ItemId, @trackId, @TranscriptUtc, @FileSize, @FileModified)
+            """, new { job.MediaId, job.ItemId, trackId, job.TranscriptUtc, job.FileSize, job.FileModified });
+    }
+
+    public void ForgetCaption(long mediaId)
+    {
+        using var db = database.Open();
+        db.Execute("DELETE FROM PublishedCaptions WHERE MediaId = @mediaId", new { mediaId });
+    }
+
+    // ---------- Tags ----------
+
+    /// <summary>Tags added here (not OneDrive's), on photos OneDrive has.</summary>
+    public List<PublishedItem> GetWantedTags()
+    {
+        using var db = database.Open();
+        return db.Query<PublishedItem>(
+            """
+            SELECT m.Id AS MediaId, m.OneDriveItemId AS ItemId, t.Name FROM MediaTags mt
+            JOIN Tags t ON t.Id = mt.TagId JOIN Media m ON m.Id = mt.MediaId
+            WHERE t.Source = 0 AND m.OneDriveItemId IS NOT NULL
+            """).AsList();
+    }
+
+    public List<PublishedItem> GetPublishedTags()
+    {
+        using var db = database.Open();
+        return db.Query<PublishedItem>("SELECT MediaId, ItemId, Name FROM PublishedTags").AsList();
+    }
+
+    /// <summary>The tags now in OneDrive for this photo, from here.</summary>
+    public void SetPublishedTags(long mediaId, string itemId, IEnumerable<string> names)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        db.Execute("DELETE FROM PublishedTags WHERE MediaId = @mediaId", new { mediaId }, tx);
+        foreach (var name in names)
+            db.Execute("INSERT OR IGNORE INTO PublishedTags (MediaId, Name, ItemId) VALUES (@mediaId, @name, @itemId)", new { mediaId, name, itemId }, tx);
+        tx.Commit();
+    }
+
+    // ---------- Favorites ----------
+
+    /// <summary>Photos rated at least <paramref name="minStars"/>, which OneDrive has.</summary>
+    public List<PublishedItem> GetWantedFavorites(int minStars)
+    {
+        using var db = database.Open();
+        return db.Query<PublishedItem>("SELECT Id AS MediaId, OneDriveItemId AS ItemId FROM Media WHERE Rating >= @minStars AND OneDriveItemId IS NOT NULL",
+            new { minStars = Math.Max(1, minStars) }).AsList();
+    }
+
+    public List<PublishedItem> GetPublishedFavorites()
+    {
+        using var db = database.Open();
+        return db.Query<PublishedItem>("SELECT MediaId, ItemId FROM PublishedFavorites").AsList();
+    }
+
+    public void AddPublishedFavorites(IEnumerable<PublishedItem> items)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        foreach (var item in items)
+            db.Execute("INSERT OR REPLACE INTO PublishedFavorites (MediaId, ItemId) VALUES (@MediaId, @ItemId)", item, tx);
+        tx.Commit();
+    }
+
+    public void RemovePublishedFavorites(IEnumerable<long> mediaIds)
+    {
+        using var db = database.Open();
+        db.Execute("DELETE FROM PublishedFavorites WHERE MediaId IN @mediaIds", new { mediaIds });
+    }
+
+    // ---------- Albums ----------
+
+    public List<AlbumWanted> GetWantedAlbums()
+    {
+        using var db = database.Open();
+        return db.Query<AlbumWanted>("SELECT Id AS AlbumId, Name, CoverMediaId FROM Albums").AsList();
+    }
+
+    /// <summary>Photos in albums here, in album order, that OneDrive has.</summary>
+    public List<AlbumMemberRow> GetWantedAlbumMembers()
+    {
+        using var db = database.Open();
+        return db.Query<AlbumMemberRow>(
+            """
+            SELECT am.AlbumId, m.Id AS MediaId, m.OneDriveItemId AS ItemId, m.FileName, m.FileSize FROM AlbumMedia am
+            JOIN Media m ON m.Id = am.MediaId WHERE m.OneDriveItemId IS NOT NULL ORDER BY am.AlbumId, am.SortOrder
+            """).AsList();
+    }
+
+    public List<PublishedAlbum> GetPublishedAlbums()
+    {
+        using var db = database.Open();
+        return db.Query<(long, string, string, long?)>("SELECT AlbumId, OneDriveAlbumId, Name, CoverMediaId FROM PublishedAlbums")
+            .Select(r => new PublishedAlbum(r.Item1, r.Item2, r.Item3, r.Item4)).ToList();
+    }
+
+    public List<AlbumMemberRow> GetPublishedAlbumMembers()
+    {
+        using var db = database.Open();
+        return db.Query<AlbumMemberRow>("SELECT AlbumId, MediaId, ItemId, FileName, FileSize, ChildId FROM PublishedAlbumMedia").AsList();
+    }
+
+    public void SaveAlbum(PublishedAlbum album)
+    {
+        using var db = database.Open();
+        db.Execute(
+            "INSERT OR REPLACE INTO PublishedAlbums (AlbumId, OneDriveAlbumId, Name, CoverMediaId) VALUES (@AlbumId, @OneDriveAlbumId, @Name, @CoverMediaId)",
+            album);
+    }
+
+    /// <summary>Forgets an album's publishing (deleted in OneDrive, or taken back from it).</summary>
+    public void ForgetAlbum(long albumId)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        db.Execute("DELETE FROM PublishedAlbumMedia WHERE AlbumId = @albumId", new { albumId }, tx);
+        db.Execute("DELETE FROM PublishedAlbums WHERE AlbumId = @albumId", new { albumId }, tx);
+        tx.Commit();
+    }
+
+    public void AddAlbumMembers(IEnumerable<AlbumMemberRow> members)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        foreach (var m in members)
+            db.Execute(
+                """
+                INSERT OR REPLACE INTO PublishedAlbumMedia (AlbumId, MediaId, ItemId, FileName, FileSize, ChildId)
+                VALUES (@AlbumId, @MediaId, @ItemId, @FileName, @FileSize, NULL)
+                """, m, tx);
+        tx.Commit();
+    }
+
+    public void RemoveAlbumMembers(long albumId, IEnumerable<long> mediaIds)
+    {
+        using var db = database.Open();
+        db.Execute("DELETE FROM PublishedAlbumMedia WHERE AlbumId = @albumId AND MediaId IN @mediaIds", new { albumId, mediaIds });
+    }
+
+    /// <summary>The album's own ids for the copies of these photos, once found.</summary>
+    public void SetChildIds(long albumId, IReadOnlyDictionary<long, string> childIds)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        foreach (var (mediaId, childId) in childIds)
+            db.Execute("UPDATE PublishedAlbumMedia SET ChildId = @childId WHERE AlbumId = @albumId AND MediaId = @mediaId", new { albumId, mediaId, childId }, tx);
+        tx.Commit();
+    }
+
+    // ---------- Refusals and status ----------
+
+    /// <summary>OneDrive turned this down: it's left alone until the user tries again.</summary>
+    public void Refuse(string kind, long key, string error)
+    {
+        using var db = database.Open();
+        db.Execute("INSERT OR REPLACE INTO PublishRefusals (Kind, Key, Error, Created) VALUES (@kind, @key, @error, unixepoch())", new { kind, key, error });
+    }
+
+    public HashSet<long> GetRefused(string kind)
+    {
+        using var db = database.Open();
+        return db.Query<long>("SELECT Key FROM PublishRefusals WHERE Kind = @kind", new { kind }).ToHashSet();
+    }
+
+    /// <summary>Everything OneDrive turned down is tried again on the next pass.</summary>
+    public void RetryRefused()
+    {
+        using var db = database.Open();
+        db.Execute("DELETE FROM PublishRefusals");
+    }
+
+    public PublishStatus GetStatus()
+    {
+        using var db = database.Open();
+        var counts = db.QuerySingle<(int Captions, int Tagged, int Favorites, int Albums, int Refused)>(
+            """
+            SELECT (SELECT count(*) FROM PublishedCaptions WHERE TrackId <> ''), (SELECT count(DISTINCT MediaId) FROM PublishedTags),
+                   (SELECT count(*) FROM PublishedFavorites), (SELECT count(*) FROM PublishedAlbums), (SELECT count(*) FROM PublishRefusals)
+            """);
+        var toGo = db.ExecuteScalar<int>($"SELECT count(*) {CaptionsWanted}");
+        var last = db.ExecuteScalar<string?>("SELECT Error FROM PublishRefusals ORDER BY Created DESC LIMIT 1");
+        return new PublishStatus(counts.Captions, toGo, counts.Tagged, counts.Favorites, counts.Albums, counts.Refused, last);
+    }
+}

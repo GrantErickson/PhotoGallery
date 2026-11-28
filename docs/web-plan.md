@@ -1,107 +1,186 @@
-# Photo Gallery on the web: what it could be
+# Photo Gallery for the family
 
-## Why OneDrive online feels worse, and what makes this app good
+The plan as decided on 2026-11-28; it replaces the 2026-11-26 one, which started with a web app reached through
+Cloudflare. Step 1 is built (Settings › Publish to OneDrive); steps 2 and 3 are not.
 
-OneDrive in a browser pages through photos slowly, searches only a little, and knows nothing about what's in the
-videos. This app feels different for three reasons, and a web version has to keep all three:
+## What's decided
 
-1. **The whole library as one list.** All 236,852 items arrive in under a second (1.4 MB compressed), and the grid
-   only draws what's on screen. Jumping to 2006 fills in about 0.16 s later.
-2. **An index nobody else has**, made once on your PC's graphics card:
-   - what's *in* every photo (CLIP), and what's said in every video (Whisper);
-   - the text in photos, the places, and OneDrive's people;
-   - sharpness and duplicates.
+- **Step 1: publish to OneDrive.** Photo Gallery writes what you add here into OneDrive itself. The family then use
+  OneDrive's own website and iPhone app, which they may already have. Nothing is hosted, nothing goes through the
+  20 Mbps upload, and it works while the PC is off. Tested on 2026-11-26 (see the OneDrive research in
+  [plan.md](plan.md)):
+  - **Captions on videos.** OneDrive's player shows them under CC, on the website and in the iPhone app. This is the
+    big one: 6,681 videos have spoken transcripts.
+  - **Tags** you add here. They're shown with the photo's details.
+  - **Albums** made here, as OneDrive albums, which you can share with family from OneDrive.
+  - **Favorites**: photos with at least so many stars. These are only your own favorites in OneDrive; family don't
+    see them.
+  - **People names and joins** already go to OneDrive.
+- **What OneDrive can't take**:
+  - **Search.** OneDrive's photo search matches what photos look like, not words. Tags, descriptions and captions
+    aren't searched: `pgtesttag` found all four test photos, not just the tagged one, and a word only in a video's
+    captions found photos of Africa instead (it matched "Zanzibar"). So searching what was said, the text in
+    photos, people together, places by name and so on needs Photo Gallery itself: step 2.
+  - **Dates and locations.** Neither OneDrive's website nor any call it makes changes a location. Its code has a call
+    for the date taken, but the website doesn't offer it, and it hasn't been tried.
+- **Step 2: Photo Gallery on the web, for search.** The PC serves the web app, straight on the home network and
+  through Cloudflare from away, with two logins. That's the previous plan, kept below.
+- **Step 3: an iPhone app**, only if the web app on the phone isn't enough now that OneDrive's app covers browsing.
 
-   That's many GPU-hours of work, and the index is what makes search by description, transcripts and the rest
-   possible.
-3. **Heavy lifting next to the photos.** HEIC decoding, edits and video trimming all happen where the files are.
+## Step 1: publish to OneDrive (built 2026-11-28)
 
-The remote access built this week already *is* a web app with all of that. The PC is its server. So the question
-isn't how to rebuild it for the web. It's how to reach it from anywhere, and what happens when the PC is off.
+### What family see
+- **Sharing is done in OneDrive.** Share an album (view only) with each family member's Microsoft account, from
+  OneDrive's website or app. They find it under Shared, and in their own OneDrive app.
+- **What they see in it**:
+  - the photos and videos;
+  - the captions;
+  - the tags, with the details.
 
-## Three ways to put it on the web
+  To check with a real share (see *Check these first*).
+- **An album holds its own copies.** OneDrive keeps a separate copy of each photo in an album, with its own id.
+  Tried on 2026-11-28:
+  - **The copy takes the captions and tags the photo has when it goes in.** So captions published now also show in
+    albums you make later, in OneDrive or here. Photo Gallery puts an album video's captions up before it makes or
+    adds to the album.
+  - **Later changes don't reach the copy.** A video re-transcribed, or a tag added, after it went into an album changes
+    the photo itself but not the album's copy.
+  - Photo Gallery matches the copies to the originals by name and size, to take them out or set the cover.
 
-### A. Your PC stays the server, reachable from anywhere (days)
-The web app as it is today, plus a private way in from outside the house.
-
-- **Tailscale** (recommended). It's a private network between your own devices (WireGuard), free for personal use.
-  - Install it on the PC and on the phone or laptop; `https://keller:47813` then works from anywhere, like at home.
-  - Nothing is exposed to the internet, and no third party sees the traffic.
-  - The only app change: remote access needs a setting to also accept Tailscale's IPv4 addresses (100.64.0.0/10),
-    which the local-network check refuses today. Its IPv6 addresses (fd7a:115c:a1e0::/48) already pass, and its
-    names (keller, keller.<tailnet>.ts.net) pass the host-name check.
-- **Cloudflare Tunnel with Cloudflare Access** (alternative).
-  - A real web address, with a sign-in (a one-time email code, or a Microsoft account) in front of the passphrase.
-  - No open ports on the router.
-  - Cloudflare does see the traffic, since it runs the HTTPS.
-- **Install it like an app** (a PWA): an icon on the phone's home screen, full screen, and recently viewed thumbnails
-  kept for when the connection is poor.
-
-What you get: everything, including AI search, transcripts, editing and the map, at no running cost.
-
-What it costs you:
-- the PC has to be on and awake;
-- the home connection's upload speed decides how fast it feels away from home. Thumbnails are ~23 KB and photos
-  ~300–600 KB at screen size, so a 20 Mbps upload feels fine; long videos less so.
-
-### B. The index goes to the cloud; the photos come from OneDrive (weeks)
-For when the PC is off. The PC keeps doing the expensive AI work, and publishes what it learned. A web app in the
-browser (on any static host, even GitHub Pages) reads it, and gets the photos themselves straight from OneDrive.
-
-| Piece | Where it lives | Size for this library |
+### What's published
+| From Photo Gallery | To OneDrive | When it changes here |
 |---|---|---|
-| The list (ids, dates, kinds, ratings) | Your OneDrive's app folder, as JSON shards by year | ~1.5 MB compressed |
-| Details: people, places, tags, text in photos, transcripts | The app folder, by year | tens of MB, loaded as needed |
-| Words index (exact search) | A read-only SQLite file, read in the browser a page at a time (sql.js-httpvfs over range requests). From the app folder if OneDrive's download links allow those requests from a web page (to be checked); otherwise from Azure Blob storage (cents a month) | ~150 MB, but a search reads only a few KB |
-| Picture index (search by description, similar photos) | The app folder: 250k × 256 numbers (reduced from 768), int8 | ~64 MB, cached in the browser |
-| Thumbnails, photos, videos | OneDrive itself, through Microsoft Graph (thumbnails and downloads) | nothing extra |
+| A video's transcript, if it has speech | A caption track, "Photo Gallery transcript", in the transcript's language | Re-transcribed, or the file changed (compressed): the old track is deleted and the new one uploaded |
+| Tags you added (not OneDrive's own) | The photo's tags | Added and removed to match |
+| An album | A OneDrive album with the same name and photos (and cover, if you chose one) | Renamed, photos added or removed, cover changed, deleted: OneDrive's album follows |
+| Photos with at least N stars | Your OneDrive favorites | Rated lower or unrated: no longer a favorite |
 
-- **Sign-in:** the Microsoft account, in the browser (MSAL.js), with Files.Read and the app folder.
-- **Search by description:**
-  - CLIP's text half runs in the browser: ONNX Runtime Web on WebGPU, ~125 MB quantized, downloaded once and cached;
-  - it turns the words into numbers in ~0.1–0.3 s (faster with WebGPU);
-  - then comparing against 250k photos takes ~50 ms in a Web Worker. Reducing to 256 numbers loses a little
-    accuracy; to be measured against today's search.
-- **The same web app**: it gets a second backend. Today's page asks the PC's API. The cloud version asks the
-  published index and Graph instead. One UI, two sources, and it can pick the PC when it's reachable (everything,
-  faster) and the cloud copy when not.
-- **Publishing:** the PC uploads the changes to the app folder after each background pass. That's small: new items,
-  new transcripts. It never sends the photos, which OneDrive already has.
+### How it works
+- **One way, and only its own.** Photo Gallery remembers what it published (in the database), and only ever changes
+  or removes that. Captions, tags, albums and favorites made in OneDrive are left alone, and nothing comes back from
+  OneDrive into Photo Gallery (apart from what's read today: OneDrive's tags and people).
+- **It sends what changed.** Every few minutes, and when a setting changes, it compares what should be in OneDrive
+  with what it published, and sends the difference.
+- **Gently.** One change every two seconds or so. The first captions (about 6,700 videos) take about 5 hours, in the
+  background.
+- **Through the OneDrive web sign-in** (Settings › Live Photos and people), the same one people names use. Its token
+  stays in memory; it's never written anywhere.
+- **Off until turned on**, in Settings › Publish to OneDrive, each part on its own.
+- **When OneDrive refuses something** (a language it doesn't take for captions, say), that item is set aside with the
+  reason, and Settings offers to try again. When OneDrive can't be reached, everything waits.
+- **An album deleted in OneDrive** isn't made again. Settings says so, and offers to publish it again.
+- **Only the copy of Photo Gallery doing the background work publishes**, so two copies open on the same data don't
+  publish twice.
 
-What you get: most of the app, with the PC off, from any browser. Nothing sits on anyone's servers but your own
-OneDrive.
+### It's undocumented
+These are the calls OneDrive's own website makes, recorded while you made the same changes there, so Microsoft can
+change them at any time. If one stops working, publishing pauses with the error in Settings, and nothing else in
+Photo Gallery is affected.
 
-What it costs you, and the catches:
-- real engineering: the second backend, publishing, and the browser model;
-- Graph's rate limits on thumbnails: a browser cache, and batching;
-- Live Photos stored only in OneDrive can't play here (that needs the private web session; local pairs can);
-- editing would be in the browser (canvas or WebGL) and saved back through Graph, a later step.
+### Tried on the real OneDrive (2026-11-28)
+The publisher ran against throwaway test photos and a test video, with a scratch database, then took everything back:
+- captions uploaded, replaced when the transcript changed, and deleted;
+- a tag added and removed;
+- a favorite added and removed;
+- an album made, a photo taken out, renamed, its cover set and changed, and deleted.
 
-### C. A full cloud service (months, and ongoing)
-Like Google Photos on top of OneDrive: a cloud backend indexes everyone's OneDrive with cloud GPUs.
+## Check these first
+1. **Sharing**: share an album with one family member. On their phone, check the album, the captions and the tags.
+2. **The Windows Update restart** (for step 2): does Photo Gallery come back without anyone signing in?
 
-- The GPU work itself is cheap: CLIP for 250k photos is well under an hour on a small cloud GPU. Transcribing 10,000
-  videos is more, but still dollars, not hundreds.
-- The expensive parts are the rest:
-  - running a service;
-  - storing people's thumbnails and indexes;
-  - security, and a privacy policy that holds up when you're the one holding everyone's photos;
-  - support.
+## Step 2: Photo Gallery on the web, for search (later)
 
-Only worth it as a business.
+### The setup
+- **Your PC stays the server.** It's always on, and it keeps the database, the index and the AI work (search by
+  description, transcripts, text in photos). Every other device asks it.
+  - **Not a database in the cloud.** A SQLite file in OneDrive gets corrupted when two computers write to it. A hosted
+    database would turn every query into a trip over the internet, and search would have to be rewritten.
+  - **Not the database file over a network share** either. SQLite's WAL mode can't work across computers.
+- **At home: straight to the PC.** Photo Gallery on another computer (*Another computer*) connects to
+  `https://<pc name>:47813` over the home network, as it does today.
+- **Away from home: Cloudflare Tunnel with Cloudflare Access.** The PC gets a normal web address
+  (`photos.<your domain>`). In a browser, family sign in with a code sent to their email. They install nothing, and no
+  ports are opened on the router. It's free for under 50 users.
+- **Full images and videos come from OneDrive when away from home**, not through the home upload.
+- **Two logins**: *View* (browse, search, watch, download; it changes nothing, not even stars) and *Change*
+  (everything remote access can do today with "Let them change things too").
+- **The database is backed up to OneDrive.**
+- **Photo Gallery isn't a Windows service.** It starts when you sign in, and Windows signs back in after an update.
 
-## Recommendation
+### Your 20 Mbps upload
+20 Mbps is about 2.5 MB/s at best. Away from home, everything the PC sends goes through it; at home it isn't used.
 
-1. **Now: A.** Add "Also allow Tailscale" to remote access, make the web app installable (a manifest and a small
-   service worker for the thumbnails), and polish the phone layout. A day or two, and the app works from anywhere,
-   with everything.
-2. **Next: B, if a PC-off version matters.** Start with read-only browsing and search, then the map and people, then
-   editing. Split the web app's data calls behind one interface first; that's worth doing anyway.
-3. **C only as a product decision.** It fits the Store plan's paid version better than a personal tool.
+| What | Size | Over 20 Mbps | Plan away from home |
+|---|---|---|---|
+| The timeline list (256,113 items) | ~1.5 MB | under a second | Kept on the device; only fetched again when the library changed |
+| A screenful of thumbnails | 1–2 MB | about half a second | Kept on the device after the first time |
+| A photo at screen size | 300–600 KB | 0.15–0.3 s | From the PC; the next one loads ahead |
+| A photo zoomed to full size | 2–8 MB | 1–3 s | From OneDrive |
+| A video | 4–50 Mbps | 1080p barely, 4K can't play | From OneDrive |
+| Downloading an original | anything | minutes for a big video | From OneDrive |
+| The weekly backup | ~344 MB | 2–3 minutes | At night |
 
-## Open questions for you
-- Is "the PC must be on" acceptable for now? (Grandma-proof: a scheduled wake, or a small always-on mini PC as the
-  host.)
-- Tailscale on the phone: fine, or would a plain web address (Cloudflare) be friendlier for family?
-- Should family members get their own sign-in? Remote access has one passphrase today; per-person passphrases (and
-  "view only" for some) are straightforward.
+OneDrive's own uploads share it too (compressed videos replacing their originals, published captions), so run big
+batches overnight.
+
+### The work (about a week)
+1. **Two logins.** Settings › Remote access gets two passphrases, *View* and *Change*, replacing "Let them change
+   things too". A session remembers which one it signed in with; the web app hides what it can't do; changing a
+   passphrase signs out everyone who used it.
+2. **Cloudflare.**
+   - The app: the public name is accepted by the host-name check (today only this PC's names are, the guard against
+     DNS rebinding). Behind the tunnel every request comes from cloudflared on this PC, so the lockout after wrong
+     passphrases uses `CF-Connecting-IP`, only for those connections. Cloudflare Access's token
+     (`Cf-Access-Jwt-Assertion`) is checked on every request through the tunnel.
+   - You (about an hour): a domain on Cloudflare; cloudflared as a Windows service with a tunnel from
+     `photos.<your domain>` to `https://localhost:47813` ("No TLS Verify", since the PC's certificate is self-made);
+     an Access application allowing the family's email addresses with one-time codes and month-long sessions.
+   - In a browser away from home, family sign in twice (the emailed code, then the passphrase); both last a long time.
+     Cloudflare decrypts the traffic at its edge.
+3. **Full images and videos from OneDrive away from home.** The device asks the PC; the PC asks OneDrive (Graph, its
+   read-only sign-in) for a short-lived link to that one file; the device plays or downloads from there.
+   `GET /api/media/{id}/source?use=play|full|download` answers with the address. The PC sends the file itself when
+   there's no link (not uploaded yet, not signed in, a Live Photo video kept only on the PC). At home everything comes
+   from the PC.
+4. **Thumbnails kept on each device.** Thumbnail addresses carry a version (changed with the file or its edits) and
+   are cached for a year. An installable web app (manifest and service worker) keeps up to 500 MB of them and
+   browses what's cached offline. The list comes again only when the library changed (an ETag).
+5. **Coming back after a restart.** A setting to start Photo Gallery at sign-in, and Windows' "Use my sign-in info to
+   automatically finish setting up after an update". When the PC can't be reached the web app says so.
+6. **Backups to OneDrive.** A compressed snapshot of the database (1.1 GB → 344 MB, 11 seconds) and `settings.json`
+   every night at 3 am, kept on the PC outside OneDrive (the last 7, about 2.4 GB); weekly, the newest is copied into
+   the OneDrive folder (the last 2). Thumbnails, the AI models and the sign-in aren't backed up. Restore from Settings
+   or the CLI.
+
+### Risks
+- **Cloudflare's free-plan terms** say its network is for web pages and may limit an account used mostly for video or
+  large files, Tunnel included. With full images and videos coming from OneDrive, what's left is thumbnails and
+  screen-size photos at family volume, so the risk is low. Fallbacks: Tailscale (free for 6 users, installed on each
+  device) or a port forwarded on the router.
+- **One PC.** During a restart, nobody away from home can search; OneDrive's app still works.
+
+## Step 3: an iPhone app (only if needed)
+Capacitor around the same web app (`src/PhotoGallery.Remote/web`), built with Capawesome and handed out through
+TestFlight.
+- **Getting past Cloudflare Access.** The app's pages live inside the app, so Access's cookie doesn't reach the PC.
+  A Cloudflare *service token* fixes it: the app sends `CF-Access-Client-Id` and `CF-Access-Client-Secret` with every
+  request, through Capacitor's native HTTP (no CORS preflight for Access to turn away). Videos and full-size images
+  come from OneDrive links, which need no token.
+- **The token isn't built in.** Photo Gallery's Settings shows a setup code (QR) with the address and token; the
+  phone scans it once and keeps it in the Keychain. A lost phone: make a new token in Cloudflare.
+- **The rest**: thumbnails cached on the phone (up to 1 GB), a phone layout (grid, swipe viewer, transcript as a
+  sheet, search at the top), an API version check, Live Updates for the web app.
+
+## Not now
+- **Working while the PC is off** beyond what OneDrive's app gives: a small always-on PC as the server
+  ($400–700), or a cloud server ($50–150 a month), neither worth it for a family.
+- **Descriptions.** OneDrive takes a description per photo (up to 1,024 characters, shown with the details), but
+  Photo Gallery has no descriptions to send yet.
+- **Bringing OneDrive's albums into Photo Gallery** (they're made in OneDrive today).
+- **Family adding their own photos**: a shared OneDrive folder, later.
+
+## Sources
+- Tailscale pricing (6 free users): https://tailscale.com/blog/pricing-v4
+- Cloudflare Zero Trust plans (free under 50 users): https://www.cloudflare.com/plans/sase-zero-trust.md
+- Cloudflare's video and large-file terms, and Tunnel:
+  https://developers.cloudflare.com/fundamentals/reference/policies-compliances/delivering-videos-with-cloudflare/

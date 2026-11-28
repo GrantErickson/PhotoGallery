@@ -73,6 +73,7 @@ public partial class App : Application
         await Task.Delay(settle);
         services.CloudSync.SyncIfStale();
         services.PeopleChanges.Start();
+        services.Publishing.Start();
         services.Transcription.Start();
         services.PhotoText.Start();
         services.Sharpness.Start();

@@ -367,6 +367,54 @@ public sealed class GalleryDatabase
         );
         CREATE INDEX IX_Compressions_Waiting ON Compressions(Queued) WHERE State = 0;
         """,
+        // v23: what's been published to OneDrive (Settings › Publish to OneDrive), so each pass sends only what changed
+        // and only ever changes or takes back what this app put there. ItemId is the OneDrive item it went to (a file
+        // uploaded again gets a new one). Captions, tags and favorites go when their photo leaves the library (what's in
+        // OneDrive stays); albums and their photos are kept until OneDrive's copies are taken back. Refusals: what
+        // OneDrive turned down (Kind caption, tags, favorite or album; Key the photo's or album's id), left alone until
+        // the user tries again.
+        """
+        CREATE TABLE PublishedCaptions (
+            MediaId       INTEGER PRIMARY KEY REFERENCES Media(Id) ON DELETE CASCADE,
+            ItemId        TEXT NOT NULL,
+            TrackId       TEXT NOT NULL,
+            TranscriptUtc TEXT NOT NULL,
+            FileSize      INTEGER NOT NULL,
+            FileModified  INTEGER NOT NULL
+        );
+        CREATE TABLE PublishedTags (
+            MediaId INTEGER NOT NULL REFERENCES Media(Id) ON DELETE CASCADE,
+            Name    TEXT NOT NULL COLLATE NOCASE,
+            ItemId  TEXT NOT NULL,
+            PRIMARY KEY (MediaId, Name)
+        ) WITHOUT ROWID;
+        CREATE TABLE PublishedFavorites (
+            MediaId INTEGER PRIMARY KEY REFERENCES Media(Id) ON DELETE CASCADE,
+            ItemId  TEXT NOT NULL
+        );
+        CREATE TABLE PublishedAlbums (
+            AlbumId         INTEGER PRIMARY KEY,
+            OneDriveAlbumId TEXT NOT NULL,
+            Name            TEXT NOT NULL,
+            CoverMediaId    INTEGER
+        );
+        CREATE TABLE PublishedAlbumMedia (
+            AlbumId  INTEGER NOT NULL,
+            MediaId  INTEGER NOT NULL,
+            ItemId   TEXT NOT NULL,
+            FileName TEXT NOT NULL,
+            FileSize INTEGER NOT NULL,
+            ChildId  TEXT,
+            PRIMARY KEY (AlbumId, MediaId)
+        ) WITHOUT ROWID;
+        CREATE TABLE PublishRefusals (
+            Kind    TEXT NOT NULL,
+            Key     INTEGER NOT NULL,
+            Error   TEXT NOT NULL,
+            Created INTEGER NOT NULL,
+            PRIMARY KEY (Kind, Key)
+        ) WITHOUT ROWID;
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

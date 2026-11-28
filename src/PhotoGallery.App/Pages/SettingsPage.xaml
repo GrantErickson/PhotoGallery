@@ -67,7 +67,7 @@
             <StackPanel Spacing="8">
                 <TextBlock Text="Live Photos and people" Style="{StaticResource SubtitleTextBlockStyle}" />
                 <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           Text="Newer iPhone Live Photos keep their video only in OneDrive, and the people OneDrive recognised (with the names you gave them there and where their faces are) are only shown on the OneDrive website. Connect once (sign in to OneDrive inside the gallery) and Live Photos play here and People matches OneDrive. The sign-in stays on this PC; the gallery uses it only to download Live Photo videos when you play them, to read people and faces, and to send OneDrive the names you give people and the people you join." />
+                           Text="Newer iPhone Live Photos keep their video only in OneDrive, and the people OneDrive recognised (with the names you gave them there and where their faces are) are only shown on the OneDrive website. Connect once (sign in to OneDrive inside the gallery) and Live Photos play here and People matches OneDrive. The sign-in stays on this PC; the gallery uses it only to download Live Photo videos when you play them, to read people and faces, to send OneDrive the names you give people and the people you join, and to publish what you choose below." />
                 <TextBlock x:Name="LiveStatusText" />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <Button x:Name="ConnectWebButton" Content="Connect OneDrive" Click="OnConnectWeb" Style="{StaticResource AccentButtonStyle}" />
@@ -78,6 +78,29 @@
                     <Button Content="Try again" Click="OnRetryPeopleChanges" />
                     <Button Content="Keep them here only" Click="OnDiscardPeopleChanges"
                             ToolTipService.ToolTip="The names and joins stay in the gallery; OneDrive keeps what it has" />
+                </StackPanel>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
+                <TextBlock Text="Publish to OneDrive" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Text="Puts what you add here into OneDrive itself, so it shows on OneDrive's website and in its app, and to whoever you share an album with there. It uses the OneDrive connection above, sends one change every couple of seconds, and only ever changes or takes back what it put there; turning a part off leaves what's already in OneDrive. OneDrive's search doesn't look at captions or tags, so searching them stays here." />
+                <ToggleSwitch x:Name="PublishCaptionsSwitch" Header="Captions on videos, made from their transcripts" Toggled="OnPublishToggled" />
+                <ToggleSwitch x:Name="PublishTagsSwitch" Header="Tags you add here" Toggled="OnPublishToggled" />
+                <ToggleSwitch x:Name="PublishAlbumsSwitch" Header="Albums (share them with family from OneDrive)" Toggled="OnPublishToggled" />
+                <ComboBox x:Name="PublishFavoritesChoice" Header="Your OneDrive favorites (only you see them)" MinWidth="240" SelectionChanged="OnPublishFavoritesChanged">
+                    <x:String>None from here</x:String>
+                    <x:String>Photos with 5 stars</x:String>
+                    <x:String>4 stars or more</x:String>
+                    <x:String>3 stars or more</x:String>
+                    <x:String>2 stars or more</x:String>
+                    <x:String>Any stars</x:String>
+                </ComboBox>
+                <TextBlock x:Name="PublishStatusText" TextWrapping="Wrap" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="PublishNowButton" Content="Publish now" Click="OnPublishNow" />
+                    <Button x:Name="PublishRetryButton" Content="Try again" Click="OnPublishRetry" Visibility="Collapsed"
+                            ToolTipService.ToolTip="Send what OneDrive turned down again, and publish again albums deleted in OneDrive" />
                 </StackPanel>
             </StackPanel>
 

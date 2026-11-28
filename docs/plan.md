@@ -118,6 +118,63 @@ Found by watching onedrive.live.com's Photos › People view in WebView2. Same w
 - Result: counts match OneDrive (Megan 33,208 locally vs 31,669; local has some duplicate copies), no duplicate names.
 - Sync: full scan monthly or on request, otherwise the newest 2,000+ photos until a page brings nothing new (eTags).
 
+## OneDrive's photo API, mapped (research 2026-11-26, tried on test items)
+Three sources:
+- **The public metadata.** `https://api.onedrive.com/v2.1/$metadata` describes the consumer model without signing in:
+  favorites, albums, tags, photoEvents (Moments), recommendations, `media.transcripts`.
+- **The website's own code.** Static analysis of its JavaScript (`odsp-photos-web-prod_20261120.003`, all 170 chunks,
+  and `odsp-web-prod_2026-11-20.004`). The bundle URLs came from the WebView2 cache keys only, and the files were
+  downloaded from the CDN. The Photos app labels each call with `apiName`.
+- **Read-only Graph calls** with our `Files.Read` sign-in.
+
+**Status.** Tried on 2026-11-26, on synthetic items in a `PhotoGallery-test` folder only:
+- four "TEST n" photos and a test-pattern video;
+- Photo Gallery uploaded one caption track itself;
+- the user made the other changes on OneDrive's own page while it was recorded, and the results were read back;
+- afterwards, with the user's OK, the album and the folder were deleted (2026-11-28).
+
+Then on 2026-11-28 Photo Gallery's own publisher (`OneDrivePublisher`, Settings › Publish to OneDrive) made every
+write below except description, date and people on new test items, with a scratch database, and took them back.
+
+Date taken and people were not tried. As with people, a write is confirmed this way, never by trying it on the user's
+real photos. The recording captured request bodies only for the calls that carry a `scenario` header (albums), so the
+favorite, tag and description bodies are still those from the website's code. Each call returned 200, and the read-back
+matched.
+
+**Hosts and paths.**
+- Calls use `my.microsoftpersonalcontent.com` with the web session token.
+- Two path forms: `/personal/{driveId}/_api/v2.1/...` and `/_api/v2.1/...`.
+- Some calls go to `api.onedrive.com` (scope `OneDrive.ReadWrite`); that token also works on the v2.1 API (see the Live
+  Photo section).
+- Most calls carry a `scenario` header.
+
+| Feature | Call (v2.1 unless noted) | Notes |
+|---|---|---|
+| Favorites | `POST /personal/{d}/_api/v2.1/favorites/driveItems/addFavorite` (or `removeFavorite`), body `{value:[{id}]}`, at most 20 per call; list with `GET .../favorites/driveItems?$top=100` | **Confirmed:** 200, and the item heads the favorites list. A separate list, not an item field (none of the 51 list columns is a favorite). Graph's `follow`/`following` are documented as unsupported for personal accounts; `GET /me/drive/following` hung. |
+| Albums | List `GET drives/{d}/albums?$expand=thumbnails`; contents `.../albums/{id}/children`; create `POST /personal/{d}/_api/v2.1/drives/{d}/albums/oneDrive.createAsync {name, children:[{id}]}` (202 with the album, id included, in the body; `Location` reports the copying); add `POST .../albums/{id}/oneDrive.manageItems {value:[{id}]}` (batches of 40, `prefer: returnCopiedItems`); remove: the same call with `{"@oneDrive.removed":"deleted", id}`; rename `PATCH {name}`; cover `PATCH {mediaAlbum:{coverImageId}}`; `DELETE` | **Confirmed:** create 202 (header `scenario: CreateAlbum`), remove 200 (`RemoveFromAlbum`), rename and cover 200 (`Album`), delete `DELETE drives/{d}/albums/{id}` 204 (by Photo Gallery's research tool, on the test album). **An album holds copies:** each child is a separate file with its own id, in another drive under `root:/{album name}`, with the same SHA-256 as the original. Remove and `coverImageId` take these album-side ids, so keeping an album in step means matching children to originals (the publisher uses name and size; a second copy with the same name is renamed "name 1"). **A copy takes the captions and tags the photo has when it goes in** (a new album's copy of a captioned video had the track, and of a tagged photo the tag); captions replaced and tags removed afterwards on the original don't reach it. Documented alternative: Graph bundles (`POST /drive/bundles`, `POST /drive/bundles/{id}/children`, Files.ReadWrite). Graph `GET /me/drive/bundles` lists them, with old auto-albums ("Your weekend recap…") and "2026 Test". Reported: albums share view-only, and making one from a folder fails above ~500 items. No collaborative albums. |
+| Tags | Read: item `$expand=tags` (`{name, localizedName, source}`; `source:"UserDefined"` for one's own). Write: `POST drives/{d}/tags {itemIds:[id], tagsToAdd:[{name}], tagsToDelete:[]}`, names up to 50 characters | **Confirmed:** 200; read back as `{name:"pgtesttag", source:"UserDefined"}` next to the AI tags, and a removed tag is gone (removal sent as `tagsToDelete:[{name, localizedName, source:"UserDefined"}]`, as the website sends the tag it read). List columns `UserAddedTags` and `UserDeletedSystemTags` hold the same. Graph's listItem update isn't supported for personal accounts. |
+| Description | `PATCH drives/{d}/items/{i} {description}`, up to 1,024 characters | **Confirmed:** 200, read back. Also documented in Graph (`driveItem.description`, read-write, personal only). List column `_ExtendedDescription` ('Description'). |
+| Date taken | `PATCH drives/{d}/items/{i} {photo:{takenDateTime}}`; future dates refused | The website offers no way to change it (nothing was sent); not tried. No call for location. Graph's `photo.takenDateTime` is read-only. |
+| People | `PATCH recognizedEntities/{id}` with `displayName`, `isPinned`, `isHidden` or `representativeItemId`; merge: `PATCH {second} {id:first, …}`; remove a face `DELETE recognizedEntities/{p}/detectedEntities/{de}/$ref`; assign a face `PATCH items/{i}/detectedEntities/{de} {"recognizedEntity@odata.bind":…}` | Rename and merge are already used. Hide stays local by the user's choice. |
+| Search by description | `GET drives/{d}/root/oneDrive.search?q='…'&filter=(photo ne null)&top=200&prefer=PhotoSearch` ("Florence", when `userPreferences.photo.florenceSearch`) | A similarity search, not a word search (`searchEngineProviderName: "ACS"`): every query returns about 71 photos ranked by `relevanceScore`, and `filter` is required (501 without it). **It doesn't search tags, descriptions or captions.** Two days later, on the website, `pgtesttag` and `pgtestcaption` each listed all four TEST photos "quite a way down", though only one had the tag and one the description: they matched by look, not by word. A word that occurs only in a caption track (`quokkazanzibar`) found nothing of the video, only photos from Africa (the meaning of "Zanzibar"). So words Photo Gallery writes to OneDrive can be read there but not searched. Search stays in Photo Gallery. The v2.1 API has no `root/search`. Graph `search(q=)` is not it either: "dog" finds some photos (AI tags), "beach" only file names. |
+| Moments, On this day | `GET drives/{d}/oneDrive.recommendedItems?targetDate=…&otdLookBackDays=6` (OnThisDay, Memories, RecentTrip, Birthday…); contents `.../recommendedItems/{rid}/children` | Read only. |
+| Video streaming | `GET .../items/{v}/content?format=dash` (or `hls`) with `prefer: noredirect`, `Accept: application/dash+xml` | The website tries the original file first ("progressive"). |
+| Transcripts | List `GET .../items/{i}/media/transcripts`; content `.../transcripts/{tid}/streamContent?format=json`; upload `POST .../media/transcripts`, multipart/related: JSON `{displayName, languageTag, transcriptType:"subtitle", isVisible, "@microsoft.graph.sourceUrl":"cid:content"}` plus a `text/vtt` part | **Confirmed:** our upload returned 201 and became the video's default `en-US` subtitle, and OneDrive shows it under CC on the website and in the iPhone app. `DELETE .../media/transcripts/{tid}` removes a track (the website has no such call; the publisher uses it to replace and take back its own). The player reads tracks with `$expand=media/transcripts` (`scenario: LeanPlayerTranscripts`). Graph returns a Stream-style `media` facet on videos. Our Whisper transcripts can go up as captions. |
+
+**Verified with Graph (`Files.Read`).**
+- **The hidden list** has 51 columns. Writable text ones: `_ExtendedDescription`, `UserAddedTags`,
+  `UserDeletedSystemTags`, `Title`. Hidden: `MediaServiceDateTaken`, `MediaServiceSearchProperties`,
+  `MediaServicePhotoCategory`, `MediaServiceSystemTags`, `MediaServiceOCR`. Also `_ColorTag`, `_CommentCount`,
+  `_LikeCount`.
+- **Download links**:
+  - `@microsoft.graph.downloadUrl` comes back on a plain item GET (not with `$select`), on
+    `my.microsoftpersonalcontent.com/personal/…`, needing no token;
+  - a ranged GET gives `206`, `video/quicktime`, `Accept-Ranges: bytes` and `Access-Control-Allow-Origin: *`.
+
+  So a browser's `<video>` can play and seek from it.
+- **Thumbnails**: `thumbnails?select=c1920x1920` works for HEIC (203 KB JPEG; `large` is 800 px, 53 KB), from
+  `*.svc.ms`, with `Access-Control-Allow-Origin: *`.
+
 ## Video transcripts (2026-09-26, working)
 Local speech to text, nothing uploaded. Pipeline per video (`SpeechTranscriber`):
 - Media Foundation `MediaTranscoder` → 16 kHz mono PCM in memory (15 min of audio in ~2 s); no sound track → NoAudio.

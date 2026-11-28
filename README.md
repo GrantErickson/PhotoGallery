@@ -146,6 +146,17 @@ works out live in its own database.
   Microsoft Graph with read-only access.
 - **Connect** the OneDrive web session (Settings) to play Live Photo videos stored only in OneDrive, and to bring in
   people, names and faces.
+- **Publish to OneDrive** (Settings), so what you add here shows on OneDrive's website and in its app, and to family
+  you share an album with there. Each part is off until you turn it on:
+  - **captions** on videos, from their transcripts (OneDrive's player shows them under CC);
+  - **tags** you add here;
+  - **albums** made here, as OneDrive albums, to share from OneDrive;
+  - **favorites**: photos with at least the stars you choose.
+
+  It sends only what changed, one change every couple of seconds, and only ever changes or takes back what it put
+  there. Turning a part off leaves what's in OneDrive. An album holds its own copy of each photo, made with the
+  captions and tags the photo has then, so a video's captions go up before the album. OneDrive's search doesn't look
+  at captions or tags; searching them stays here.
 - Files On-Demand placeholders (cloud-only files) are never downloaded just to index them.
 
 ### Remote access (another computer on your network)
@@ -206,6 +217,8 @@ works out live in its own database.
   OpenStreetMap's Nominatim service, one search at a time.
 - Remote access is **off until you turn it on**. When on, it serves your library only to computers on your local
   network that have the passphrase.
+- Publishing to OneDrive is **off until you turn it on**. When on, it writes into your own OneDrive what you chose:
+  captions (the text of your transcripts), tags, albums and favorites.
 
 ## Getting started
 
@@ -312,7 +325,7 @@ Deleting that folder resets the app; your photos aren't touched. Caches are neve
 | `docs/plan.md` | Plan, decisions and findings |
 | `docs/store-plan.md` | What it would take to publish in the Microsoft Store |
 | `docs/remote-testing.md` | How to test remote access from another computer |
-| `docs/web-plan.md` | Ways to use the app on the web, away from home |
+| `docs/web-plan.md` | The plan for the family: publish to OneDrive first (built), then Photo Gallery on the web for search (Cloudflare, two logins, backups to OneDrive), maybe an iPhone app |
 
 ## Credits
 

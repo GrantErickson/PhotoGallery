@@ -39,6 +39,14 @@ public sealed class AppSettings
     public bool IncludeScreenshots { get; set; }
     /// <summary>The OneDrive web session (for Live Photo videos) has been connected. The token itself is never stored.</summary>
     public bool OneDriveWebConnected { get; set; }
+    /// <summary>Publish to OneDrive: captions made from video transcripts, on the videos there.</summary>
+    public bool PublishCaptions { get; set; }
+    /// <summary>Publish to OneDrive: tags added here, on the photos there.</summary>
+    public bool PublishTags { get; set; }
+    /// <summary>Publish to OneDrive: albums made here, as OneDrive albums.</summary>
+    public bool PublishAlbums { get; set; }
+    /// <summary>Publish to OneDrive: photos with at least this many stars become OneDrive favorites; 0 = none.</summary>
+    public int PublishFavoritesMinStars { get; set; }
     /// <summary>Transcribe every video in the background (the one being watched is always done on request).</summary>
     public bool TranscribeInBackground { get; set; } = true;
     /// <summary>Read the text in every photo (OCR) in the background (the one being viewed is always read).</summary>

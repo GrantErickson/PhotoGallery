@@ -44,6 +44,8 @@ public sealed class AppServices
         Indexing = new IndexingService(this);
         CloudSync = new CloudSyncService(this);
         PeopleChanges = new PeopleChangesService(this);
+        Published = new PublishRepository(Database);
+        Publishing = new PublishService(this);
         Transcription = new TranscriptionService(this);
         PhotoText = new PhotoTextService(this);
         Sharpness = new SharpnessService(this);
@@ -113,6 +115,9 @@ public sealed class AppServices
     public CloudSyncService CloudSync { get; }
     /// <summary>Names and merges made here, on their way to OneDrive.</summary>
     public PeopleChangesService PeopleChanges { get; }
+    /// <summary>What's been published to OneDrive (Settings › Publish to OneDrive).</summary>
+    public PublishRepository Published { get; }
+    public PublishService Publishing { get; }
     public ThumbnailCache Thumbnails { get; }
     public OneDriveClient OneDrive { get; }
     public MotionVideoService Motion { get; }
