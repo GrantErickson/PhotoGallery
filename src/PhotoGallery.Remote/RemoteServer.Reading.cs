@@ -5,6 +5,7 @@ using Microsoft.Extensions.Primitives;
 using PhotoGallery.Core.Data;
 using PhotoGallery.Core.Imaging;
 using PhotoGallery.Core.Media;
+using PhotoGallery.Core.Similarity;
 
 namespace PhotoGallery.Remote;
 
@@ -140,6 +141,9 @@ public sealed partial class RemoteServer
                 screenshot = item.IsScreenshot,
                 utility = item.IsClutter,
                 utilityChosen = item.UtilityOverride is not null,
+                // How good it looks (PhotoQuality, about 1–10) and its level: null, or good, great or best.
+                quality = item.Quality,
+                qualityLevel = PhotoQuality.LevelOf(item.Quality) is var level and not QualityLevel.Any ? level.ToString().ToLowerInvariant() : null,
             });
         });
         app.MapGet("/api/media/{id:long}/similar", async ctx =>
@@ -187,7 +191,7 @@ public sealed partial class RemoteServer
 
     /// <summary>
     /// The filter for /api/items: a section (with its id or day), then the filters every list has (kind, people,
-    /// rating, Live Photos only, screenshots). Writes the error itself and returns null if the request is wrong.
+    /// rating, quality, Live Photos only, screenshots). Writes the error itself and returns null if the request is wrong.
     /// </summary>
     private async Task<(MediaFilter Filter, bool? Pictures)?> FilterFromAsync(HttpContext ctx)
     {
@@ -197,6 +201,13 @@ public sealed partial class RemoteServer
             Kinds = q["kind"].ToString() switch { "photos" => KindFilter.Photos, "videos" => KindFilter.Videos, _ => KindFilter.All },
             People = ParseIds(q["people"]) is { Count: > 0 } people ? people : null,
             MinRating = int.TryParse(q["rating"], out var rating) ? Math.Clamp(rating, 0, 5) : 0,
+            MinQuality = PhotoQuality.Threshold(q["quality"].ToString() switch
+            {
+                "good" => QualityLevel.Good,
+                "great" => QualityLevel.Great,
+                "best" => QualityLevel.Best,
+                _ => QualityLevel.Any,
+            }),
             MotionOnly = q["live"] == "1",
         };
         bool? pictures = null;
@@ -253,7 +264,13 @@ public sealed partial class RemoteServer
                 filter = filter with
                 {
                     Ids = ids,
-                    Order = q["sort"].ToString() switch { "newest" => MediaOrder.Newest, "oldest" => MediaOrder.Oldest, _ => MediaOrder.Listed },
+                    Order = q["sort"].ToString() switch
+                    {
+                        "newest" => MediaOrder.Newest,
+                        "oldest" => MediaOrder.Oldest,
+                        "looks" => MediaOrder.BestLooking,
+                        _ => MediaOrder.Listed,
+                    },
                 };
                 screenshots = true;
                 break;

@@ -106,6 +106,7 @@ public sealed class MediaRepository(GalleryDatabase database)
                 PerceptualHash = CASE WHEN Media.FileSize = excluded.FileSize AND Media.FileModified = excluded.FileModified THEN Media.PerceptualHash END,
                 Sharpness = CASE WHEN Media.FileSize = excluded.FileSize AND Media.FileModified = excluded.FileModified THEN Media.Sharpness END,
                 Utility = CASE WHEN Media.FileSize = excluded.FileSize AND Media.FileModified = excluded.FileModified THEN Media.Utility END,
+                Quality = CASE WHEN Media.FileSize = excluded.FileSize AND Media.FileModified = excluded.FileModified THEN Media.Quality END,
                 PoiId = CASE WHEN excluded.Latitude IS NULL AND Media.LocationSource <> 0
                                OR Media.Latitude IS excluded.Latitude AND Media.Longitude IS excluded.Longitude THEN Media.PoiId END,
                 FolderId = excluded.FolderId, FileName = excluded.FileName, FileSize = excluded.FileSize,
@@ -315,6 +316,11 @@ public sealed class MediaRepository(GalleryDatabase database)
             sql.Append(" AND m.Rating >= @minRating");
             p.Add("minRating", f.MinRating);
         }
+        if (f.MinQuality is { } quality)
+        {
+            sql.Append(" AND m.Quality >= @minQuality");
+            p.Add("minQuality", quality);
+        }
         if (f.FolderId is { } folderId)
         {
             if (f.IncludeSubfolders)
@@ -379,6 +385,7 @@ public sealed class MediaRepository(GalleryDatabase database)
             sql.Append(f.AlbumId is not null ? " ORDER BY am.SortOrder, m.DateTaken"
                 : f.Order == MediaOrder.Blurriest ? " ORDER BY m.Sharpness, m.DateTaken DESC"
                 : f.Order == MediaOrder.Listed && f.Ids is not null ? " ORDER BY listed.key"
+                : f.Order == MediaOrder.BestLooking ? " ORDER BY m.Quality IS NULL, m.Quality DESC, m.DateTaken DESC, m.Id DESC"
                 : f.Order == MediaOrder.Oldest ? " ORDER BY m.DateTaken, m.Id"
                 : " ORDER BY m.DateTaken DESC, m.Id DESC");
         return (sql.ToString(), p);
@@ -571,6 +578,53 @@ public sealed class MediaRepository(GalleryDatabase database)
             SELECT coalesce(sum(m.Utility IS NOT NULL), 0), count(*), coalesce(sum(m.IsScreenshot = 0 AND {Clutter}), 0)
             {Scorable}
             """);
+    }
+
+    /// <summary>Photos and videos with an embedding of their current file (a video's is of its thumbnail).</summary>
+    private static readonly string Embedded =
+        $"""
+        FROM Media m JOIN Embeddings e ON e.MediaId = m.Id AND e.FileSize = m.FileSize AND e.FileModified = m.FileModified
+                                        AND length(e.Vector) = {Similarity.Embedding.Dimensions}
+        WHERE m.IsHidden = 0
+        """;
+
+    /// <summary>Items with an embedding but no quality score yet (<see cref="Similarity.PhotoQuality"/>).</summary>
+    public List<long> GetQualityBacklog()
+    {
+        using var db = database.Open();
+        return db.Query<long>($"SELECT m.Id {Embedded} AND m.Quality IS NULL").AsList();
+    }
+
+    public void SetQuality(IReadOnlyCollection<(long Id, double Score)> scores)
+    {
+        if (scores.Count == 0) return;
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        foreach (var (id, score) in scores)
+            db.Execute("UPDATE Media SET Quality = @score WHERE Id = @id", new { id, score = Math.Round(score, 3) }, tx);
+        tx.Commit();
+    }
+
+    /// <summary>Forgets every quality score (the way of scoring changed): they're worked out again.</summary>
+    public void ResetQuality()
+    {
+        using var db = database.Open();
+        db.Execute("UPDATE Media SET Quality = NULL WHERE Quality IS NOT NULL");
+    }
+
+    /// <summary>
+    /// Items scored for quality, items there are to score (those with an embedding), and how many of those in the
+    /// timeline (not utility shots) are great or better, and best.
+    /// </summary>
+    public (long Done, long Total, long Great, long Best) GetQualityProgress()
+    {
+        using var db = database.Open();
+        return db.QuerySingle<(long, long, long, long)>(
+            $"""
+            SELECT coalesce(sum(m.Quality IS NOT NULL), 0), count(*),
+                   coalesce(sum(m.Quality >= @great AND NOT {Clutter}), 0), coalesce(sum(m.Quality >= @best AND NOT {Clutter}), 0)
+            {Embedded}
+            """, new { great = Similarity.PhotoQuality.Great, best = Similarity.PhotoQuality.Best });
     }
 
     public void SetMotion(long id, MotionSource motion)

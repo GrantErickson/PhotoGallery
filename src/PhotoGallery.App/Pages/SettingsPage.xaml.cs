@@ -113,6 +113,10 @@ public sealed partial class SettingsPage : Page
         UtilityStatsText.Text = scorable == 0 ? ""
             : $"{scored:N0} of {scorable:N0} compared photos checked for utility shots · {utility:N0} found" +
               (scored < scorable && !similar.IsWorking && App.Services.Settings.FindSimilarInBackground ? " · checking…" : "");
+        var (judged, judgeable, great, best) = await Task.Run(App.Services.Media.GetQualityProgress);
+        QualityStatsText.Text = judgeable == 0 ? ""
+            : $"{judged:N0} of {judgeable:N0} compared photos and videos judged for quality · {great:N0} great, {best:N0} of them the best" +
+              (judged < judgeable && !similar.IsWorking && App.Services.Settings.FindSimilarInBackground ? " · judging…" : "");
     }
 
     private async Task RefreshCompressionAsync()

@@ -258,4 +258,66 @@ public sealed class SimilarityTests : IDisposable
         _media.ResetUtility();
         Assert.Equal(3, _media.GetUtilityBacklog().Count);
     }
+
+    [Fact]
+    public void Quality_score_is_the_aesthetic_predictor_on_the_embedding()
+    {
+        // Worked out in Python from the predictor's five original layers (not the multiplied-out weights) for this
+        // embedding as stored: each component ×127.
+        var stored = Enumerable.Range(0, Embedding.Dimensions).Select(i => (sbyte)(i * 37 % 255 - 127)).ToArray();
+        Assert.Equal(12.185205950313449, PhotoQuality.Score(stored), 1e-3);
+        Assert.Equal(5.236645844819847, PhotoQuality.Score(new sbyte[Embedding.Dimensions]), 1e-5); // the bias
+        Assert.Throws<ArgumentException>(() => PhotoQuality.Score(new sbyte[10]));
+
+        Assert.Equal(QualityLevel.Any, PhotoQuality.LevelOf(null));
+        Assert.Equal(QualityLevel.Any, PhotoQuality.LevelOf(PhotoQuality.Good - 0.01));
+        Assert.Equal(QualityLevel.Good, PhotoQuality.LevelOf(PhotoQuality.Good));
+        Assert.Equal(QualityLevel.Great, PhotoQuality.LevelOf(PhotoQuality.Best - 0.01));
+        Assert.Equal(QualityLevel.Best, PhotoQuality.LevelOf(7));
+        Assert.Null(PhotoQuality.Threshold(QualityLevel.Any));
+        Assert.Equal(PhotoQuality.Great, PhotoQuality.Threshold(QualityLevel.Great));
+    }
+
+    [Fact]
+    public void Quality_is_scored_once_filtered_by_level_and_sorted_best_looking_first()
+    {
+        var sunset = Add("sunset.jpg");
+        var family = Add("family.jpg");
+        var snapshot = Add("snapshot.jpg");
+        var video = Add("clip.mp4", kind: MediaKind.Video);
+        var broken = Add("broken.jpg");
+        var v = Embedding.Quantize(Direction((0, 1)));
+        _embeddings.Save([(sunset, v), (family, v), (snapshot, v), (video, v), (broken, null)]);
+
+        // Photos and videos that can be compared (not the unreadable one).
+        Assert.Equal([sunset, family, snapshot, video], _media.GetQualityBacklog().Order());
+        _media.SetQuality([(sunset, 5.61234), (family, 5.2), (snapshot, 4.3), (video, 4.95)]);
+        Assert.Empty(_media.GetQualityBacklog());
+        Assert.Equal(5.612, _media.Get(sunset)!.Quality);
+        Assert.Equal((4L, 4L, 2L, 1L), _media.GetQualityProgress());
+
+        List<long> AtLeast(QualityLevel level) =>
+            [.. _media.Query(MediaFilter.Timeline with { MinQuality = PhotoQuality.Threshold(level) }).Select(m => m.Id).Order()];
+        Assert.Equal([sunset, family, snapshot, video, broken], AtLeast(QualityLevel.Any));
+        Assert.Equal([sunset, family, video], AtLeast(QualityLevel.Good));
+        Assert.Equal([sunset, family], AtLeast(QualityLevel.Great));
+        Assert.Equal([sunset], AtLeast(QualityLevel.Best));
+        Assert.Equal(2, _media.Count(MediaFilter.Timeline with { MinQuality = PhotoQuality.Great }));
+
+        // Not scored yet: last.
+        Assert.Equal([sunset, family, video, snapshot, broken],
+            _media.Query(new MediaFilter { Ids = [broken, snapshot, video, family, sunset], Order = MediaOrder.BestLooking }).Select(m => m.Id));
+
+        // A changed file is scored again once it has a new embedding; so is everything when the scoring changes.
+        Add("sunset.jpg", size: 2);
+        Assert.Null(_media.Get(sunset)!.Quality);
+        Assert.Empty(AtLeast(QualityLevel.Best));
+        Assert.Empty(_media.GetQualityBacklog());
+        _embeddings.Save([(sunset, v)]);
+        Assert.Equal([sunset], _media.GetQualityBacklog());
+        Add("family.jpg"); // the same file again: the score stays
+        Assert.Equal(5.2, _media.Get(family)!.Quality);
+        _media.ResetQuality();
+        Assert.Equal(4, _media.GetQualityBacklog().Count);
+    }
 }

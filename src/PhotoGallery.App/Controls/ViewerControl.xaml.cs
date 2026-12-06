@@ -10,6 +10,7 @@ using PhotoGallery.Core;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.Data;
 using PhotoGallery.Core.Media;
+using PhotoGallery.Core.Similarity;
 using PhotoGallery.Core.Transcripts;
 using Windows.Media.Core;
 using Windows.Media.Playback;
@@ -252,6 +253,15 @@ public sealed partial class ViewerControl : UserControl
         EditedText.Text = edits is null ? "" : DescribeEdits(edits);
 
         ShowUtility(item);
+        QualityText.Text = item.Quality is not { } quality ? ""
+            : "Quality: " + PhotoQuality.LevelOf(quality) switch
+            {
+                QualityLevel.Best => "among the best",
+                QualityLevel.Great => "great",
+                QualityLevel.Good => "good",
+                _ => "everyday",
+            } + string.Create(CultureInfo.CurrentCulture, $" ({quality:0.00})");
+        QualityText.Visibility = QualityText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
         _suppressRating = true;
         Rating.Value = item.Rating > 0 ? item.Rating : -1;

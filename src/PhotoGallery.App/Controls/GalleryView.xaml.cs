@@ -8,6 +8,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using PhotoGallery.App.Services;
 using PhotoGallery.Core.Data;
+using PhotoGallery.Core.Similarity;
 using Windows.Media.Playback;
 using Windows.System;
 
@@ -74,11 +75,11 @@ public sealed partial class GalleryView : UserControl
     /// <summary>Section headers per month (timeline) or per day with the full date (On this day).</summary>
     public GroupMode GroupMode { get; set; } = GroupMode.Month;
 
-    /// <summary>The filter bar's choices (kind, rating, Live, screenshots, people).</summary>
-    public sealed record ViewFilters(int Kind, int Rating, bool Live, int Screenshots, IReadOnlyList<long> People);
+    /// <summary>The filter bar's choices (kind, rating, quality, Live, screenshots, people).</summary>
+    public sealed record ViewFilters(int Kind, int Rating, int Quality, bool Live, int Screenshots, IReadOnlyList<long> People);
 
     public ViewFilters Filters =>
-        new(KindBox.SelectedIndex, RatingBox.SelectedIndex, MotionToggle.IsChecked == true, ScreenshotBox.SelectedIndex, [.. _people]);
+        new(KindBox.SelectedIndex, RatingBox.SelectedIndex, QualityBox.SelectedIndex, MotionToggle.IsChecked == true, ScreenshotBox.SelectedIndex, [.. _people]);
 
     /// <summary>Sets the filter bar (before the view loads, or it reloads).</summary>
     public void ApplyFilters(ViewFilters filters)
@@ -89,6 +90,7 @@ public sealed partial class GalleryView : UserControl
         {
             KindBox.SelectedIndex = filters.Kind;
             RatingBox.SelectedIndex = filters.Rating;
+            QualityBox.SelectedIndex = filters.Quality;
             MotionToggle.IsChecked = filters.Live;
             ScreenshotBox.SelectedIndex = filters.Screenshots;
         }
@@ -125,6 +127,9 @@ public sealed partial class GalleryView : UserControl
     {
         Kinds = (KindFilter)Math.Max(0, KindBox.SelectedIndex),
         MinRating = Math.Max(f.MinRating, RatingBox.SelectedIndex),
+        MinQuality = PhotoQuality.Threshold((QualityLevel)Math.Max(0, QualityBox.SelectedIndex)) is { } quality
+            ? Math.Max(quality, f.MinQuality ?? quality)
+            : f.MinQuality,
         MotionOnly = f.MotionOnly || MotionToggle.IsChecked == true,
         People = _people.Count == 0 ? f.People : [.. _people, .. f.People ?? []],
         IncludeScreenshots = ScreenshotBox.SelectedIndex >= 1,
@@ -207,7 +212,9 @@ public sealed partial class GalleryView : UserControl
         }
         CountText.Text = items.Count == 1 ? "1 item" : $"{items.Count:N0} items";
         JumpList.Visibility = Flat ? Visibility.Collapsed : Visibility.Visible;
-        EmptyText.Text = EmptyMessage;
+        EmptyText.Text = QualityBox.SelectedIndex > 0
+            ? $"{EmptyMessage}\nThe quality filter shows only photos judged that good, once they've been compared (Settings › Similar photos)."
+            : EmptyMessage;
         EmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         BuildJumpList();
         Busy.IsActive = false;

@@ -21,8 +21,18 @@ works out live in its own database.
   - HEIC, RAW and other photos, photos stored sideways, and photos with edits kept in the gallery go as an upright
     JPEG that looks as it does here, with the date taken, camera and the file's own location.
   - One photo is copied as a picture too, for apps that only take pictures.
-- **Filters** on every gallery: photos or videos, minimum rating, Live Photos only, utility shots (none / with / only),
-  and **people** (photos with everyone you pick, chosen from face avatars).
+- **Filters** on every gallery: photos or videos, minimum rating, **quality** (good / great / best photos), Live Photos
+  only, utility shots (none / with / only), and **people** (photos with everyone you pick, chosen from face avatars).
+- **Quality: find the best photos fast**, say to pick a year's best for a family calendar: the timeline with *Best
+  photos*, perhaps with the family in the people filter, then scroll to the year. Each photo is judged on this PC for how
+  good it looks by LAION's aesthetic predictor, trained on people's 1–10 ratings of photos, from the same CLIP
+  embedding as similar photos (no other model; the whole library takes a second or two).
+  - Everyday photos score about 4–5. **Good** is 4.9 and up (about the best quarter of a library), **great** 5.15
+    (about one in ten), **best** 5.4 (about one in thirty).
+  - It favours well lit, well composed photos: posed groups, faces in good light, views, sunsets. Dark, blurry,
+    cluttered and accidental ones score low. Newer phones' photos pass far more often than old cameras' (a quarter of a
+    recent year's photos are great).
+  - The viewer's details show a photo's score under its stars. A video is judged by its thumbnail.
 - **Utility shots** stay out of the timeline and the map: screenshots, and photos of receipts, documents, screens,
   boxes, tickets, whiteboards, instructions and labels. CLIP finds them on this PC by comparing each photo with
   descriptions of such records and of memories (people, places, moments). Text read in the photo counts toward a
@@ -36,7 +46,7 @@ works out live in its own database.
   typed ("birthday cake", "dog on the beach") together with photos whose names, folders, tags, people, places,
   cameras, text or speech contain the words.
 - **Exact words** narrows the results to direct word matches.
-- **Sort** best match / newest / oldest. When sorted by date, **group** by day, month or year.
+- **Sort** best match / newest / oldest / best looking. When sorted by date, **group** by day, month or year.
 - **Recent searches** and suggestions (people, places, tags) as you type.
 - A new search started from the results keeps your sort, grouping and filters. **Clear search** (or Esc) takes you
   back to where you started.
@@ -336,6 +346,9 @@ Built with the Windows App SDK (WinUI 3), Win2D, SQLite (Microsoft.Data.Sqlite, 
   TitaNet.
 - **Similar photos and utility shots**: OpenAI [CLIP](https://github.com/openai/CLIP) ViT-L/14, in the ONNX export by Xenova on
   Hugging Face, run with ONNX Runtime and DirectML.
+- **Quality**: LAION's [improved aesthetic predictor](https://github.com/christophschuhmann/improved-aesthetic-predictor)
+  (sac+logos+ava1-l14-linearMSE, Apache 2.0), its layers multiplied out into one set of weights
+  (`tools/photo-quality-weights.py`).
 - **Text in photos**: Windows' built-in OCR.
 - **Map**: [Leaflet](https://leafletjs.com) and Leaflet.markercluster, with map tiles © OpenStreetMap contributors.
 - **Place names**: © [OpenStreetMap](https://www.openstreetmap.org/copyright) contributors (ODbL), through the Overpass

@@ -8,8 +8,8 @@ namespace PhotoGallery.App.Services;
 /// Similar photos and searching by description, with OpenAI's CLIP ViT-L/14: every photo and video gets an embedding
 /// from its thumbnail, in the background on the graphics card (<see cref="EmbedderClient"/>), newest first. Searches
 /// compare embeddings in memory. The model (about 860 MB) is downloaded from Hugging Face on first use. Once every
-/// item has one, photos are scored as utility shots or not (<see cref="UtilityShots"/>). Events are raised on a
-/// background thread.
+/// item has one, photos are scored as utility shots or not (<see cref="UtilityShots"/>), and photos and videos for how
+/// good they look (<see cref="PhotoQuality"/>). Events are raised on a background thread.
 /// </summary>
 public sealed class EmbeddingService(AppServices services) : IDisposable
 {
@@ -143,7 +143,10 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
             var backlog = services.Embeddings.GetBacklog(Batch * 8);
             if (backlog.Count == 0)
             {
-                await ScoreUtilityAsync(index);
+                // Both, then views re-query once if either changed what they show.
+                var utility = await ScoreUtilityAsync(index);
+                var quality = await ScoreQualityAsync(index);
+                if (utility || quality) services.Indexing.RaiseLibraryChanged();
                 IsWorking = false;
                 StateChanged?.Invoke();
                 // Keep the model loaded a while for searches, then give the graphics card its memory back.
@@ -185,10 +188,10 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
     }
 
     /// <summary>
-    /// Scores the photos that have an embedding but no utility score (all of them when the way of scoring changed),
-    /// and has views re-query if any turned out to be utility shots.
+    /// Scores the photos that have an embedding but no utility score (all of them when the way of scoring changed).
+    /// True if any turned out to be utility shots (views should re-query).
     /// </summary>
-    private async Task ScoreUtilityAsync(SimilarityIndex index)
+    private async Task<bool> ScoreUtilityAsync(SimilarityIndex index)
     {
         const string VersionKey = "UtilityShotsVersion";
         try
@@ -200,7 +203,7 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
                 services.Media.SetSyncValue(VersionKey, version);
             }
             var backlog = await Task.Run(() => services.Media.GetUtilityBacklog());
-            if (backlog.Count == 0) return;
+            if (backlog.Count == 0) return false;
             if (_utilityDescriptions is not { } descriptions)
             {
                 var tokenizer = _tokenizer ??= ClipTokenizer.Load(ModelPath("vocab.json"), ModelPath("merges.txt"));
@@ -225,11 +228,49 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
             await Task.Run(() => services.Media.SetUtility(scores));
             var found = scores.Count(s => s.Score >= UtilityShots.Threshold);
             Log.Info($"Scored {scores.Count:N0} photos as utility shots or not: {found:N0} are");
-            if (found > 0) services.Indexing.RaiseLibraryChanged();
+            return found > 0;
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TimeoutException or System.ComponentModel.Win32Exception)
         {
             Log.Error("Scoring utility shots failed", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Scores how good the photos and videos with an embedding but no quality score look (all of them when the way of
+    /// scoring changed): one dot product each, no model needed. True if any were scored (views should re-query).
+    /// </summary>
+    private async Task<bool> ScoreQualityAsync(SimilarityIndex index)
+    {
+        const string VersionKey = "PhotoQualityVersion";
+        try
+        {
+            var version = PhotoQuality.Version.ToString(CultureInfo.InvariantCulture);
+            if (services.Media.GetSyncValue(VersionKey) != version)
+            {
+                await Task.Run(services.Media.ResetQuality);
+                services.Media.SetSyncValue(VersionKey, version);
+            }
+            var backlog = await Task.Run(services.Media.GetQualityBacklog);
+            if (backlog.Count == 0) return false;
+            var scores = await Task.Run(() => backlog
+                .AsParallel()
+                .Select(id =>
+                {
+                    var vector = index.VectorOf(id);
+                    return (Id: id, Score: vector.IsEmpty ? double.NaN : PhotoQuality.Score(vector));
+                })
+                .Where(s => !double.IsNaN(s.Score))
+                .ToList());
+            await Task.Run(() => services.Media.SetQuality(scores));
+            Log.Info($"Scored how good {scores.Count:N0} photos and videos look: {scores.Count(s => s.Score >= PhotoQuality.Great):N0} great or better");
+            return scores.Count > 0;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TimeoutException or System.ComponentModel.Win32Exception)
+        {
+            Log.Error("Scoring photo quality failed", ex);
+            return false;
         }
     }
 

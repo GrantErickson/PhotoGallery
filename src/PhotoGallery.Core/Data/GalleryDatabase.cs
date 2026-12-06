@@ -415,6 +415,12 @@ public sealed class GalleryDatabase
             PRIMARY KEY (Kind, Key)
         ) WITHOUT ROWID;
         """,
+        // v24: how good each photo or video looks (Similarity.PhotoQuality: about 1–10, from its embedding), null until
+        // scored, for the quality filter (good, great, best) and sorting by it.
+        """
+        ALTER TABLE Media ADD COLUMN Quality REAL;
+        CREATE INDEX IX_Media_Quality ON Media(Quality) WHERE Quality IS NOT NULL;
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

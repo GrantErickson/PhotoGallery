@@ -24,6 +24,7 @@
                 <x:String>Best match first</x:String>
                 <x:String>Newest first</x:String>
                 <x:String>Oldest first</x:String>
+                <x:String>Best looking first</x:String>
             </ComboBox>
             <ComboBox x:Name="GroupBox" SelectedIndex="2" MinWidth="140" SelectionChanged="OnSearchChoiceChanged" ToolTipService.ToolTip="Group by date (when sorted by date)">
                 <x:String>No groups</x:String>

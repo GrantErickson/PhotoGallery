@@ -7,6 +7,7 @@ using PhotoGallery.Core.Duplicates;
 using PhotoGallery.Core.Editing;
 using PhotoGallery.Core.Media;
 using PhotoGallery.Core.Ocr;
+using PhotoGallery.Core.Similarity;
 using PhotoGallery.Core.Transcripts;
 using PhotoGallery.Remote;
 
@@ -112,7 +113,7 @@ public sealed class RemoteServerTests : IAsyncLifetime
         File.WriteAllBytes(_library.Thumbnail, [0xFF, 0xD8, 0xFF, 0xD9]);
         var video = Path.Combine(_dir, "clip.mov");
         File.WriteAllBytes(video, Enumerable.Range(0, 1000).Select(i => (byte)i).ToArray());
-        _library.Items.Add(new MediaItem { Id = 1, FileName = "IMG_0001.HEIC", Path = Path.Combine(_dir, "IMG_0001.HEIC"), Kind = MediaKind.Photo, DateTaken = 1_700_000_000, Motion = MotionSource.Cloud, Rating = 3 });
+        _library.Items.Add(new MediaItem { Id = 1, FileName = "IMG_0001.HEIC", Path = Path.Combine(_dir, "IMG_0001.HEIC"), Kind = MediaKind.Photo, DateTaken = 1_700_000_000, Motion = MotionSource.Cloud, Rating = 3, Quality = 5.25 });
         _library.Items.Add(new MediaItem { Id = 2, FileName = "clip.mov", Path = video, Kind = MediaKind.Video, DateTaken = 1_690_000_000, DurationMs = 12_400 });
 
         _server = await RemoteServer.StartAsync(_library, new RemoteServerOptions
@@ -338,6 +339,10 @@ public sealed class RemoteServerTests : IAsyncLifetime
         var details = await _client.GetFromJsonAsync<JsonElement>("api/media/2", ct);
         Assert.False(details.GetProperty("utility").GetBoolean());
         Assert.False(details.GetProperty("utilityChosen").GetBoolean());
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("quality").ValueKind); // not scored yet
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("qualityLevel").ValueKind);
+        var scored = await _client.GetFromJsonAsync<JsonElement>("api/media/1", ct);
+        Assert.Equal((5.25, "great"), (scored.GetProperty("quality").GetDouble(), scored.GetProperty("qualityLevel").GetString()));
 
         _library.AllowChanges = true;
         using var deleted = await _client.SendAsync(Post("api/media/delete", new { ids = new[] { 2 } }), ct);
@@ -425,6 +430,9 @@ public sealed class RemoteServerTests : IAsyncLifetime
         var filtered = await FilterAsync("rating=3&screenshots=only&kind=videos");
         Assert.Equal((3, true, true, KindFilter.Videos), (filtered.MinRating, filtered.ScreenshotsOnly, filtered.IncludeScreenshots, filtered.Kinds));
         Assert.Equal(4, (await FilterAsync("section=favorites&rating=2")).MinRating);
+        Assert.Equal(PhotoQuality.Great, (await FilterAsync("quality=great")).MinQuality);
+        Assert.Null((await FilterAsync("quality=nonsense")).MinQuality);
+        Assert.Equal(MediaOrder.BestLooking, (await FilterAsync("section=search&q=lake&sort=looks")).Order);
 
         using var unknown = await _client.GetAsync("api/items?section=nowhere", ct);
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);

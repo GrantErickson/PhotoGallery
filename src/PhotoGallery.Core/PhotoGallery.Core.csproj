@@ -14,4 +14,7 @@
   <ItemGroup>
     <InternalsVisibleTo Include="PhotoGallery.Core.Tests" />
   </ItemGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Similarity\PhotoQuality.bin" LogicalName="PhotoGallery.Core.Similarity.PhotoQuality.bin" />
+  </ItemGroup>
 </Project>

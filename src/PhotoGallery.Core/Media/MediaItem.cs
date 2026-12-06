@@ -33,6 +33,8 @@ public sealed class MediaItem
     public double? Utility { get; set; }
     /// <summary>Chosen by hand: a utility shot (true) or not (false, even a screenshot); null leaves it to the score.</summary>
     public bool? UtilityOverride { get; set; }
+    /// <summary>How good it looks, about 1–10 (see <see cref="Similarity.PhotoQuality"/>); null until scored.</summary>
+    public double? Quality { get; set; }
     public string? ContentId { get; set; }
     public long MotionOffset { get; set; }
     public long MotionLength { get; set; }

@@ -169,7 +169,7 @@ Open `https://<HOST>:47813`. You can do these by hand through Grant, or drive Ed
 | B7 | Details (I) | Date, place, people (links), file, camera, text in the photo when there is some. |
 | B8 | Open an iPhone video (MOV, usually HEVC); seek; click a transcript line | Plays and seeks. The transcript line jumps there. If it can't play, it says so and offers the download (note the browser, and whether the HEVC extension is installed). |
 | B9 | A Live Photo: LIVE button, or Space | The motion plays over the still. For one stored only in OneDrive: it plays if the host's OneDrive web session is connected, otherwise a clear message. |
-| B10 | Search "birthday cake"; then Exact words; then Newest first and By month | Best matches first; exact narrows the results; sorting by date and grouping work. |
+| B10 | Search "birthday cake"; then Exact words; then Newest first and By month; then Best looking first | Best matches first; exact narrows the results; sorting by date and grouping work; best looking first puts the best-scored photos first, ungrouped. |
 | B11 | Photos only / Videos only; People filter with two people; remove a chip | The list narrows (photos with both people); removing restores it. |
 | B12 | People → a person; Albums → an album; On this day; Favorites; Live Photos; Videos | Each section loads; faces or covers show. |
 | B13 | On a photo with no stars: press 3, check the tile, then press 0 | Three stars on the tile, then none. Report the id (`view=` in the address) so the host agent can confirm it's back to none. |
@@ -214,7 +214,7 @@ These need host step 6. Follow rule 2: change nothing outside the test folder.
 | F9 | Viewer: F (faces) and T (text) on a photo with people or text | Outlines with names; clicking a face opens that person. Text boxes; in a search's results, matching words are highlighted without T. |
 | F10 | Viewer: mouse wheel, double-click, drag; on a touch screen, pinch | Zooms around the pointer, pans, a sharper picture loads when zoomed; Esc zooms out first. |
 | F11 | Viewer details: the find box, on a photo with text or a video with speech | Matches highlighted; the first scrolls into view. |
-| F12 | Filters: rating, Live Photos only, utility shots (leave out / include / only), photos or videos | The list narrows; "Filters (n)"; Clear filters. Only utility shots: screenshots and photos of receipts, documents, screens… |
+| F12 | Filters: rating, quality (good / great / best), Live Photos only, utility shots (leave out / include / only), photos or videos | The list narrows; "Filters (n)"; Clear filters. Only utility shots: screenshots and photos of receipts, documents, screens… Best photos: well lit, well composed ones; Details › Quality says how each scored. |
 | F13 | Map | Clusters. The list below shows the photos in view and follows panning. Click a cluster: just its photos. Click the map: back to all in view. Zoomed right in, thumbnails as pins; clicking one opens it. |
 | F14 | Folders, then a folder; untick Include subfolders | Its photos, then without subfolders. |
 | F15 | Tags | Your tags first, then OneDrive's; each opens its photos. |

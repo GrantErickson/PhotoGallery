@@ -17,6 +17,8 @@ public enum MediaOrder
     Blurriest,
     /// <summary>In the order of <see cref="MediaFilter.Ids"/> (e.g. most similar first).</summary>
     Listed,
+    /// <summary>Best-looking first (<see cref="Similarity.PhotoQuality"/>), then newest; ones not scored yet last.</summary>
+    BestLooking,
 }
 
 /// <summary>
@@ -36,6 +38,8 @@ public sealed record MediaFilter
     public double? SharpnessBelow { get; init; }
     public MediaOrder Order { get; init; }
     public int MinRating { get; init; }
+    /// <summary>Only items that look at least this good (<see cref="Similarity.PhotoQuality"/>; not ones not scored yet).</summary>
+    public double? MinQuality { get; init; }
     public long? FolderId { get; init; }
     public bool IncludeSubfolders { get; init; } = true;
     public long? AlbumId { get; init; }

@@ -407,7 +407,7 @@
         if (p.get("exact") === "1") query.set("exact", "1");
         if (sort !== "best") query.set("sort", sort);
         title = `“${text}”`;
-        group = sort === "best" ? "none" : p.get("group") || "month";
+        group = sort === "best" || sort === "looks" ? "none" : p.get("group") || "month";
         empty = p.get("exact") === "1"
           ? "No exact matches. Try “Best matches” for photos that look like it, or loosen the filters."
           : "No matches. Try other words, or loosen the filters.";
@@ -487,7 +487,7 @@
 
   function addFilters(query, p, section) {
     if (p.get("kind") && section !== "videos") query.set("kind", p.get("kind"));
-    for (const name of ["people", "rating", "screenshots"]) if (p.get(name)) query.set(name, p.get(name));
+    for (const name of ["people", "rating", "quality", "screenshots"]) if (p.get(name)) query.set(name, p.get(name));
     if (p.get("live") === "1") query.set("live", "1");
   }
 
@@ -857,15 +857,16 @@
     for (const b of $("exact").children) b.classList.toggle("on", (p.get("exact") === "1") === (b.dataset.exact === "1"));
     $("sort").value = p.get("sort") || "best";
     $("group").value = group;
-    $("group").disabled = (search && $("sort").value === "best") || route.section === "blurry";
+    $("group").disabled = (search && ($("sort").value === "best" || $("sort").value === "looks")) || route.section === "blurry";
     $("filters-button").parentElement.hidden = fixed;
     $("people-button").parentElement.hidden = fixed;
     $("kind").value = p.get("kind") || "";
     $("kind").disabled = route.section === "videos";
     $("rating").value = p.get("rating") || "0";
+    $("quality").value = p.get("quality") || "";
     $("screenshots").value = p.get("screenshots") || "";
     $("live-only").checked = p.get("live") === "1";
-    const active = ["kind", "screenshots"].filter(k => p.get(k)).length + (Number(p.get("rating")) > 0 ? 1 : 0) + (p.get("live") === "1" ? 1 : 0);
+    const active = ["kind", "quality", "screenshots"].filter(k => p.get(k)).length + (Number(p.get("rating")) > 0 ? 1 : 0) + (p.get("live") === "1" ? 1 : 0);
     $("filters-button").classList.toggle("on", active > 0);
     $("filters-button").querySelector("span").textContent = active ? `Filters (${active})` : "Filters";
     renderChips(route);
@@ -886,11 +887,12 @@
   $("group").addEventListener("change", () => changeParam("group", $("group").value));
   $("kind").addEventListener("change", () => changeParam("kind", $("kind").value));
   $("rating").addEventListener("change", () => changeParam("rating", $("rating").value));
+  $("quality").addEventListener("change", () => changeParam("quality", $("quality").value));
   $("screenshots").addEventListener("change", () => changeParam("screenshots", $("screenshots").value));
   $("live-only").addEventListener("change", () => changeParam("live", $("live-only").checked ? "1" : null));
   $("filters-clear").addEventListener("click", () => {
     closePopovers();
-    changeParam("kind", null, p => ["rating", "screenshots", "live"].forEach(k => p.delete(k)));
+    changeParam("kind", null, p => ["rating", "quality", "screenshots", "live"].forEach(k => p.delete(k)));
   });
 
   function zoom(factor) {
@@ -1024,7 +1026,7 @@
     const current = parseHash();
     const next = new URLSearchParams();
     if (current.section === "search") {
-      for (const key of ["exact", "sort", "group", "kind", "people", "rating", "screenshots", "live"])
+      for (const key of ["exact", "sort", "group", "kind", "people", "rating", "quality", "screenshots", "live"])
         if (current.params.get(key)) next.set(key, current.params.get(key));
     }
     next.set("q", text);
@@ -2368,6 +2370,12 @@
     tagsSection(d, section);
     albumsSection(d, section);
     utilitySection(d, section);
+    if (d.quality != null) {
+      const level = { best: "Among the best", great: "Great", good: "Good" }[d.qualityLevel] || "Everyday";
+      const line = el("p", null, `${level} (${d.quality.toFixed(2)})`);
+      line.title = "How good it looks, judged by an AI model trained on people's 1–10 ratings of photos. Good from 4.9, great from 5.15, best from 5.4; everyday photos are about 4–5.";
+      section("Quality", line);
+    }
     const file = [fileSize(d.size), d.width ? `${number(d.width)} × ${number(d.height)}` : "", d.video && d.durationMs ? duration(d.durationMs / 1000) : ""]
       .filter(Boolean).join(" · ");
     section("File", el("p", null, d.name), el("p", "muted", file));

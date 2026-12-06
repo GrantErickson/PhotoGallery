@@ -24,7 +24,7 @@ internal sealed class GalleryNavState
     public IReadOnlyList<long> SelectedIds { get; set; } = [];
     public long? ReopenViewerOnBack { get; set; }
     public long? ReopenViewerOnForward { get; set; }
-    /// <summary>A search's choices: exact words only, sort (0 best match, 1 newest, 2 oldest), grouping (0 none … 3 year).</summary>
+    /// <summary>A search's choices: exact words only, sort (0 best match, 1 newest, 2 oldest, 3 best looking), grouping (0 none … 3 year).</summary>
     public (bool Exact, int Sort, int Group)? SearchChoices { get; set; }
     public Controls.GalleryView.ViewFilters? Filters { get; set; }
 }
@@ -119,15 +119,16 @@ public sealed partial class GalleryPage : Page
     }
 
     /// <summary>
-    /// Best matches (what's in the picture as well as the words) or exact words only, then sorted by match or date and
-    /// grouped by day, month or year when sorted by date.
+    /// Best matches (what's in the picture as well as the words) or exact words only, then sorted by match, date or how
+    /// good they look, and grouped by day, month or year when sorted by date.
     /// </summary>
     private async Task RunSearchAsync(string text)
     {
         var version = ++_searchVersion;
         var exact = ExactToggle.IsChecked == true;
-        var byMatch = SortBox.SelectedIndex <= 0;
-        GroupBox.IsEnabled = !byMatch;
+        var order = SortBox.SelectedIndex switch { 1 => MediaOrder.Newest, 2 => MediaOrder.Oldest, 3 => MediaOrder.BestLooking, _ => MediaOrder.Listed };
+        var byDate = order is MediaOrder.Newest or MediaOrder.Oldest;
+        GroupBox.IsEnabled = byDate;
         if (_found is not { } found || found.Text != text || found.Exact != exact)
         {
             SearchBusy.IsActive = true;
@@ -160,13 +161,8 @@ public sealed partial class GalleryPage : Page
         Gallery.EmptyMessage = exact
             ? "No exact matches here. Turn off “Exact words” for photos that look like it, or loosen the filters."
             : "No matches here. Try loosening the filters.";
-        Gallery.GroupMode = byMatch ? GroupMode.None : GroupBox.SelectedIndex switch { 1 => GroupMode.Day, 2 => GroupMode.Month, 3 => GroupMode.Year, _ => GroupMode.None };
-        Gallery.BaseFilter = new MediaFilter
-        {
-            Ids = found.Ids,
-            Order = byMatch ? MediaOrder.Listed : SortBox.SelectedIndex == 2 ? MediaOrder.Oldest : MediaOrder.Newest,
-            IncludeScreenshots = true,
-        };
+        Gallery.GroupMode = !byDate ? GroupMode.None : GroupBox.SelectedIndex switch { 1 => GroupMode.Day, 2 => GroupMode.Month, 3 => GroupMode.Year, _ => GroupMode.None };
+        Gallery.BaseFilter = new MediaFilter { Ids = found.Ids, Order = order, IncludeScreenshots = true };
     }
 
     private long? _personId;
