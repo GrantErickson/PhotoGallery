@@ -272,6 +272,8 @@
                 <TextBlock x:Name="QualityText" Margin="0,-10,0,0" Style="{StaticResource CaptionTextBlockStyle}" Visibility="Collapsed"
                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            ToolTipService.ToolTip="How good it looks, judged on this PC by an AI model trained on people's 1–10 ratings of photos (for a video, its thumbnail). Good from 4.9, great from 5.15, best from 5.4; everyday photos are about 4–5. The filter above the photos shows only the good, great or best ones." />
+                <HyperlinkButton x:Name="MomentLink" Margin="0,-12,0,0" Padding="0" FontSize="12" Click="OnShowMoment" Visibility="Collapsed"
+                                 ToolTipService.ToolTip="It's one of a series of similar photos taken one after another (a burst, the same pose taken again): show them all" />
 
                 <StackPanel Spacing="2">
                     <TextBlock Text="Taken" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

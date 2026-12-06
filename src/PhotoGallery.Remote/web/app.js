@@ -355,7 +355,7 @@
   const pages = new Set(["people", "albums", "tags", "folders", "duplicates", "who"]);
 
   function setNav(section) {
-    const selected = { person: "people", who: "people", album: "albums", tag: "tags", folder: "folders", area: "map", similar: null }[section] ?? section;
+    const selected = { person: "people", who: "people", album: "albums", tag: "tags", folder: "folders", area: "map", similar: null, moment: null }[section] ?? section;
     for (const link of document.querySelectorAll(".nav a")) link.classList.toggle("selected", link.dataset.section === selected);
   }
 
@@ -469,6 +469,14 @@
         group = "none";
         empty = "Nothing looks much like it (or the photo computer hasn't compared it yet).";
         break;
+      case "moment":
+        query.set("section", "moment");
+        query.set("id", route.id);
+        title = "Moment";
+        subtitle = "Similar photos taken one after another, oldest first";
+        group = "none";
+        empty = "This moment's photos are gone (or have been grouped again on the photo computer).";
+        break;
       case "area":
         ["s", "w", "n", "e"].forEach(k => query.set(k, p.get(k) || ""));
         query.set("section", "area");
@@ -476,6 +484,7 @@
         break;
     }
     if (!path) addFilters(query, p, route.section);
+    if (bestFirst(route)) group = "none";
     if (token !== state.loadToken) return;
 
     state.group = group;
@@ -489,7 +498,12 @@
     if (p.get("kind") && section !== "videos") query.set("kind", p.get("kind"));
     for (const name of ["people", "rating", "quality", "screenshots"]) if (p.get(name)) query.set(name, p.get(name));
     if (p.get("live") === "1") query.set("live", "1");
+    if (p.get("moments") === "1" && section !== "moment") query.set("moments", "1");
+    if (bestFirst({ section, params: p })) query.set("sort", "looks");
   }
+
+  /** "Best looking first" outside search (search has its own sort, the blurry list and a moment their own order). */
+  const bestFirst = route => !["search", "blurry", "moment", "similar"].includes(route.section) && route.params.get("sort") === "looks";
 
   /** Loads a list into the grid (keeping where it was, when coming back to it). */
   async function loadItems(fetcher, { subtitle = "", empty = "Nothing here.", search = false, exact = false, key = null, keepPosition = false }, token) {
@@ -857,7 +871,7 @@
     for (const b of $("exact").children) b.classList.toggle("on", (p.get("exact") === "1") === (b.dataset.exact === "1"));
     $("sort").value = p.get("sort") || "best";
     $("group").value = group;
-    $("group").disabled = (search && ($("sort").value === "best" || $("sort").value === "looks")) || route.section === "blurry";
+    $("group").disabled = (search && ($("sort").value === "best" || $("sort").value === "looks")) || route.section === "blurry" || bestFirst(route);
     $("filters-button").parentElement.hidden = fixed;
     $("people-button").parentElement.hidden = fixed;
     $("kind").value = p.get("kind") || "";
@@ -866,7 +880,12 @@
     $("quality").value = p.get("quality") || "";
     $("screenshots").value = p.get("screenshots") || "";
     $("live-only").checked = p.get("live") === "1";
-    const active = ["kind", "quality", "screenshots"].filter(k => p.get(k)).length + (Number(p.get("rating")) > 0 ? 1 : 0) + (p.get("live") === "1" ? 1 : 0);
+    $("moments-row").hidden = route.section === "moment";
+    $("moments-only").checked = p.get("moments") === "1";
+    $("best-first-row").hidden = ["search", "blurry", "moment"].includes(route.section);
+    $("best-first").checked = bestFirst(route);
+    const active = ["kind", "quality", "screenshots"].filter(k => p.get(k)).length + (Number(p.get("rating")) > 0 ? 1 : 0) + (p.get("live") === "1" ? 1 : 0)
+      + (p.get("moments") === "1" && route.section !== "moment" ? 1 : 0) + (bestFirst(route) ? 1 : 0);
     $("filters-button").classList.toggle("on", active > 0);
     $("filters-button").querySelector("span").textContent = active ? `Filters (${active})` : "Filters";
     renderChips(route);
@@ -890,9 +909,12 @@
   $("quality").addEventListener("change", () => changeParam("quality", $("quality").value));
   $("screenshots").addEventListener("change", () => changeParam("screenshots", $("screenshots").value));
   $("live-only").addEventListener("change", () => changeParam("live", $("live-only").checked ? "1" : null));
+  $("moments-only").addEventListener("change", () => changeParam("moments", $("moments-only").checked ? "1" : null));
+  $("best-first").addEventListener("change", () => changeParam("sort", $("best-first").checked ? "looks" : null));
   $("filters-clear").addEventListener("click", () => {
     closePopovers();
-    changeParam("kind", null, p => ["rating", "quality", "screenshots", "live"].forEach(k => p.delete(k)));
+    const searching = parseHash().section === "search";
+    changeParam("kind", null, p => ["rating", "quality", "screenshots", "live", "moments", ...(searching ? [] : ["sort"])].forEach(k => p.delete(k)));
   });
 
   function zoom(factor) {
@@ -1026,7 +1048,7 @@
     const current = parseHash();
     const next = new URLSearchParams();
     if (current.section === "search") {
-      for (const key of ["exact", "sort", "group", "kind", "people", "rating", "quality", "screenshots", "live"])
+      for (const key of ["exact", "sort", "group", "kind", "people", "rating", "quality", "screenshots", "live", "moments"])
         if (current.params.get(key)) next.set(key, current.params.get(key));
     }
     next.set("q", text);
@@ -1706,6 +1728,14 @@
     }
     const rating = (flags >> 2) & 7;
     if (rating) tile.append(el("span", "badge rating", "★".repeat(rating)));
+    const moment = state.items.moments?.[index];
+    if (moment > 1) {
+      // The best of a series of similar shots: the number shows them all.
+      const badge = el("span", "badge moment");
+      badge.append(icon("similar"), document.createTextNode(number(moment)));
+      badge.title = `The best of ${number(moment)} similar photos taken one after another: show them all`;
+      tile.append(badge);
+    }
     tile.setAttribute("aria-label", `${flags & 1 ? "Video" : "Photo"}, ${formats.full.format(new Date(state.items.dates[index] * 1000))}`);
     return tile;
   }
@@ -1752,6 +1782,8 @@
       ids: keep.map(i => state.items.ids[i]),
       dates: keep.map(i => state.items.dates[i]),
       flags: keep.map(i => state.items.flags[i]),
+      moments: state.items.moments && keep.map(i => state.items.moments[i]),
+      momentIds: state.items.momentIds && keep.map(i => state.items.momentIds[i]),
     };
     for (const id of gone) state.selected.delete(id);
     if (state.describeList) $("subtitle").textContent = state.describeList(state.items);
@@ -1765,6 +1797,11 @@
     const tile = event.target.closest(".tile");
     if (!tile) return;
     const index = Number(tile.dataset.index);
+    if (event.target.closest(".badge.moment") && !state.selected.size && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      event.preventDefault();
+      go(`#/moment/${state.items.momentIds[index]}`);
+      return;
+    }
     if (event.target.closest(".check") || state.selected.size > 0 || event.ctrlKey || event.metaKey || event.shiftKey) {
       event.preventDefault();
       if (event.shiftKey && state.anchor != null) selectRange(state.anchor, index);
@@ -2375,6 +2412,12 @@
       const line = el("p", null, `${level} (${d.quality.toFixed(2)})`);
       line.title = "How good it looks, judged by an AI model trained on people's 1–10 ratings of photos. Good from 4.9, great from 5.15, best from 5.4; everyday photos are about 4–5.";
       section("Quality", line);
+    }
+    if (d.momentSize > 1 && !(state.route?.section === "moment" && state.route.id === String(d.moment))) {
+      const link = el("a", null, `One of ${number(d.momentSize)} similar shots · show them all`);
+      link.href = `#/moment/${d.moment}`;
+      link.title = "It's one of a series of similar photos taken one after another (a burst, the same pose taken again)";
+      section("Moment", link);
     }
     const file = [fileSize(d.size), d.width ? `${number(d.width)} × ${number(d.height)}` : "", d.video && d.durationMs ? duration(d.durationMs / 1000) : ""]
       .filter(Boolean).join(" · ");

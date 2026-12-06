@@ -75,11 +75,31 @@ public sealed partial class GalleryView : UserControl
     /// <summary>Section headers per month (timeline) or per day with the full date (On this day).</summary>
     public GroupMode GroupMode { get; set; } = GroupMode.Month;
 
-    /// <summary>The filter bar's choices (kind, rating, quality, Live, screenshots, people).</summary>
-    public sealed record ViewFilters(int Kind, int Rating, int Quality, bool Live, int Screenshots, IReadOnlyList<long> People);
+    /// <summary>The grouping shown: none while the best-looking come first.</summary>
+    private GroupMode Grouping => BestFirst ? GroupMode.None : GroupMode;
+
+    /// <summary>Offers "Best first" (search results have their own sort instead).</summary>
+    public bool OffersBestFirst
+    {
+        get => BestFirstToggle.Visibility == Visibility.Visible;
+        set => BestFirstToggle.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    private bool BestFirst => OffersBestFirst && BestFirstToggle.IsChecked == true;
+
+    /// <summary>Offers "One per moment" (not while showing one moment).</summary>
+    public bool OffersMoments
+    {
+        get => MomentsToggle.Visibility == Visibility.Visible;
+        set => MomentsToggle.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    /// <summary>The filter bar's choices (kind, rating, quality, one per moment, best first, Live, screenshots, people).</summary>
+    public sealed record ViewFilters(int Kind, int Rating, int Quality, bool Moments, bool BestFirst, bool Live, int Screenshots, IReadOnlyList<long> People);
 
     public ViewFilters Filters =>
-        new(KindBox.SelectedIndex, RatingBox.SelectedIndex, QualityBox.SelectedIndex, MotionToggle.IsChecked == true, ScreenshotBox.SelectedIndex, [.. _people]);
+        new(KindBox.SelectedIndex, RatingBox.SelectedIndex, QualityBox.SelectedIndex, MomentsToggle.IsChecked == true, BestFirstToggle.IsChecked == true,
+            MotionToggle.IsChecked == true, ScreenshotBox.SelectedIndex, [.. _people]);
 
     /// <summary>Sets the filter bar (before the view loads, or it reloads).</summary>
     public void ApplyFilters(ViewFilters filters)
@@ -91,6 +111,8 @@ public sealed partial class GalleryView : UserControl
             KindBox.SelectedIndex = filters.Kind;
             RatingBox.SelectedIndex = filters.Rating;
             QualityBox.SelectedIndex = filters.Quality;
+            MomentsToggle.IsChecked = filters.Moments;
+            BestFirstToggle.IsChecked = filters.BestFirst;
             MotionToggle.IsChecked = filters.Live;
             ScreenshotBox.SelectedIndex = filters.Screenshots;
         }
@@ -130,6 +152,8 @@ public sealed partial class GalleryView : UserControl
         MinQuality = PhotoQuality.Threshold((QualityLevel)Math.Max(0, QualityBox.SelectedIndex)) is { } quality
             ? Math.Max(quality, f.MinQuality ?? quality)
             : f.MinQuality,
+        OnePerMoment = f.OnePerMoment || OffersMoments && MomentsToggle.IsChecked == true,
+        Order = BestFirst ? MediaOrder.BestLooking : f.Order,
         MotionOnly = f.MotionOnly || MotionToggle.IsChecked == true,
         People = _people.Count == 0 ? f.People : [.. _people, .. f.People ?? []],
         IncludeScreenshots = ScreenshotBox.SelectedIndex >= 1,
@@ -192,12 +216,12 @@ public sealed partial class GalleryView : UserControl
 
         _items = items;
         _shown = true;
-        MarkDayStarts(items, dateOrdered: !Flat && GroupMode == GroupMode.Month);
+        MarkDayStarts(items, dateOrdered: !Flat && Grouping == GroupMode.Month);
         _lastSelection.Clear();
         _previousSelection.Clear();
-        if (AlbumId is not null)
+        if (AlbumId is not null && !BestFirst && !filter.OnePerMoment)
         {
-            // Albums keep their own order and can be rearranged by dragging.
+            // Albums keep their own order and can be rearranged by dragging (all of them, in their order).
             _albumOrder = new System.Collections.ObjectModel.ObservableCollection<MediaSummary>(items);
             Grid.CanReorderItems = Grid.AllowDrop = true;
             Grid.ItemsSource = _albumOrder;
@@ -206,9 +230,10 @@ public sealed partial class GalleryView : UserControl
         {
             // Timeline views are grouped by month (headers inside the grid); the jump list navigates between them.
             Grid.CanReorderItems = Grid.AllowDrop = false;
-            Grid.ItemsSource = GroupMode == GroupMode.None
+            _albumOrder = null;
+            Grid.ItemsSource = Grouping == GroupMode.None
                 ? items
-                : new Microsoft.UI.Xaml.Data.CollectionViewSource { IsSourceGrouped = true, Source = MonthGroup.Split(items, GroupMode) }.View;
+                : new Microsoft.UI.Xaml.Data.CollectionViewSource { IsSourceGrouped = true, Source = MonthGroup.Split(items, Grouping) }.View;
         }
         CountText.Text = items.Count == 1 ? "1 item" : $"{items.Count:N0} items";
         JumpList.Visibility = Flat ? Visibility.Collapsed : Visibility.Visible;
@@ -340,6 +365,13 @@ public sealed partial class GalleryView : UserControl
     private Grid? _previewRoot;
     private Button? _previewButton;
 
+    /// <summary>The number on the best photo of a moment: all of the moment's photos.</summary>
+    private void OnTileMomentClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || FindAncestor<Grid>(button, g => g.Tag is TileState) is not { Tag: TileState state }) return;
+        App.MainWindow.ShowMoment(state.Item.Id);
+    }
+
     /// <summary>The tile's play button: plays the video right there; again pauses, again resumes.</summary>
     private void OnTilePlayClick(object sender, RoutedEventArgs e)
     {
@@ -447,7 +479,7 @@ public sealed partial class GalleryView : UserControl
                 lastYear = taken.Year;
                 lastMonth = -1;
             }
-            if (taken.Month != lastMonth && GroupMode == GroupMode.Month)
+            if (taken.Month != lastMonth && Grouping == GroupMode.Month)
             {
                 entries.Add(new JumpEntry("   " + CultureInfo.CurrentCulture.DateTimeFormat.GetAbbreviatedMonthName(taken.Month), i, isYear: false));
                 lastMonth = taken.Month;
@@ -466,7 +498,7 @@ public sealed partial class GalleryView : UserControl
     private void UpdateCurrentJump(int firstVisible)
     {
         if (_jumpEntries.Count == 0 || firstVisible < 0) return;
-        var entry = _jumpEntries.LastOrDefault(e => e.Index <= firstVisible && (!e.IsYear || GroupMode != GroupMode.Month)) ?? _jumpEntries[0];
+        var entry = _jumpEntries.LastOrDefault(e => e.Index <= firstVisible && (!e.IsYear || Grouping != GroupMode.Month)) ?? _jumpEntries[0];
         if (ReferenceEquals(entry, _currentJump)) return;
         if (_currentJump is not null) _currentJump.IsCurrent = false;
         if (_currentJumpYear is not null) _currentJumpYear.IsCurrent = false;
@@ -529,7 +561,8 @@ public sealed partial class GalleryView : UserControl
 
     /// <summary>The whole timeline as the Photos page shows it, with no filter changed: it has every photo's neighbours.</summary>
     public bool ShowsWholeTimeline =>
-        ReferenceEquals(_baseFilter, MediaFilter.Timeline) && AlbumId is null && Filters is { Kind: 0, Rating: 0, Live: false, Screenshots: 0, People.Count: 0 };
+        ReferenceEquals(_baseFilter, MediaFilter.Timeline) && AlbumId is null && !BestFirst &&
+        Filters is { Kind: 0, Rating: 0, Quality: 0, Moments: false, Live: false, Screenshots: 0, People.Count: 0 };
 
     private void ApplyRestore()
     {
@@ -582,7 +615,7 @@ public sealed partial class GalleryView : UserControl
     }
 
     /// <summary>Not in date order: an album's own order, or <see cref="GroupMode.None"/>.</summary>
-    private bool Flat => AlbumId is not null || GroupMode == GroupMode.None;
+    private bool Flat => AlbumId is not null || Grouping == GroupMode.None;
 
     // ---------- Opening the viewer ----------
 
@@ -613,6 +646,13 @@ public sealed partial class GalleryView : UserControl
             reveal.Icon = new FontIcon { Glyph = "" }; // as Photos in the menu
             reveal.KeyboardAcceleratorTextOverride = "T";
             menu.Items.Add(reveal);
+        }
+        if (ids.Count == 1 && _baseFilter?.MomentId is null && state.Item.MomentId is { } moment && S.Media.GetMomentSize(moment) is var size and > 1)
+        {
+            var showMoment = MenuItem($"Show the moment ({size:N0} photos)", Symbol.Pictures, () => App.MainWindow.ShowMoment(state.Item.Id));
+            showMoment.Icon = new FontIcon { Glyph = "" };
+            ToolTipService.SetToolTip(showMoment, "The similar photos taken one after another with this one");
+            menu.Items.Add(showMoment);
         }
         var copy = MenuItem(ids.Count == 1 ? "Copy" : $"Copy {ids.Count:N0}", Symbol.Copy, () => _ = Clipboard.CopyAsync(ids));
         copy.KeyboardAcceleratorTextOverride = "Ctrl+C";
@@ -703,7 +743,8 @@ public sealed partial class GalleryView : UserControl
         App.MainWindow.ShowStatus(rating > 0
             ? ids.Count == 1 ? $"Rated {Format.Stars(rating)}" : $"Rated {ids.Count:N0} items {Format.Stars(rating)}"
             : ids.Count == 1 ? "Rating cleared" : $"Cleared the rating of {ids.Count:N0} items");
-        if (EffectiveFilter is { MinRating: > 0 })
+        // Filtered by rating, or showing the best of each moment (the highest rated): items can come and go.
+        if (EffectiveFilter is { MinRating: > 0 } or { OnePerMoment: true })
         {
             _ = ReloadAsync(keepPosition: true);
             return;

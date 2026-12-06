@@ -262,6 +262,10 @@ public sealed partial class ViewerControl : UserControl
                 _ => "everyday",
             } + string.Create(CultureInfo.CurrentCulture, $" ({quality:0.00})");
         QualityText.Visibility = QualityText.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+        // Not when looking through that moment already.
+        var momentSize = item.MomentId is { } moment && !_items.All(i => i.MomentId == moment) ? S.Media.GetMomentSize(moment) : 0;
+        MomentLink.Content = $"One of {momentSize:N0} similar shots · show them all";
+        MomentLink.Visibility = Format.Visible(momentSize > 1);
 
         _suppressRating = true;
         Rating.Value = item.Rating > 0 ? item.Rating : -1;
@@ -284,6 +288,11 @@ public sealed partial class ViewerControl : UserControl
             ? faces.Where(f => f.Box is not null).ToList()
             : [];
         ShowFace(null);
+    }
+
+    private void OnShowMoment(object sender, RoutedEventArgs e)
+    {
+        if (_current is { } item) App.MainWindow.ShowMoment(item.Id);
     }
 
     private void OnPersonClick(object sender, RoutedEventArgs e)

@@ -21,8 +21,9 @@ works out live in its own database.
   - HEIC, RAW and other photos, photos stored sideways, and photos with edits kept in the gallery go as an upright
     JPEG that looks as it does here, with the date taken, camera and the file's own location.
   - One photo is copied as a picture too, for apps that only take pictures.
-- **Filters** on every gallery: photos or videos, minimum rating, **quality** (good / great / best photos), Live Photos
-  only, utility shots (none / with / only), and **people** (photos with everyone you pick, chosen from face avatars).
+- **Filters** on every gallery: photos or videos, minimum rating, **quality** (good / great / best photos), **one per
+  moment**, Live Photos only, utility shots (none / with / only), and **people** (photos with everyone you pick, chosen
+  from face avatars). **Best first** puts the best-looking photos first instead of by date (in an album too).
 - **Quality: find the best photos fast**, say to pick a year's best for a family calendar: the timeline with *Best
   photos*, perhaps with the family in the people filter, then scroll to the year. Each photo is judged on this PC for how
   good it looks by LAION's aesthetic predictor, trained on people's 1–10 ratings of photos, from the same CLIP
@@ -33,6 +34,13 @@ works out live in its own database.
     cluttered and accidental ones score low. Newer phones' photos pass far more often than old cameras' (a quarter of a
     recent year's photos are great).
   - The viewer's details show a photo's score under its stars. A video is judged by its thumbnail.
+- **One per moment** shows only the best of each series of similar photos taken one after another (a burst, the same
+  group posed again, a view taken a few times), so an event still shows several photos of different things. The best is
+  the one with the most stars, then the best looking. A number on it says how many the moment has: click it to see them
+  all (or right-click › Show the moment, or the viewer's details). Photos join a moment when they're taken within two
+  minutes of each other and look almost the same to CLIP; a moment never drifts far from its first photo or lasts more
+  than five minutes. Grouped on this PC after photos are compared (Settings says how many); about a third of a phone
+  library is another shot of a moment.
 - **Utility shots** stay out of the timeline and the map: screenshots, and photos of receipts, documents, screens,
   boxes, tickets, whiteboards, instructions and labels. CLIP finds them on this PC by comparing each photo with
   descriptions of such records and of memories (people, places, moments). Text read in the photo counts toward a
@@ -174,7 +182,8 @@ works out live in its own database.
   - the timeline, best-match and exact-word search (sorted and grouped, with suggestions);
   - On this day, Favorites, Live Photos, Videos, People, Tags, Folders, the Map (approximate locations outlined
     dashed, and marked in the details), Albums, Duplicates and Blurry photos;
-  - the filters: people, photos or videos, rating, Live Photos only, utility shots;
+  - the filters: people, photos or videos, rating, quality, one per moment (the number on a photo shows the moment),
+    best looking first, Live Photos only, utility shots;
   - finding a place on the map, as in the app.
 - **Organize from there too**:
   - right-click a photo to rate it or clear its stars;

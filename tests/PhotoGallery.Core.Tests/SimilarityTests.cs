@@ -320,4 +320,80 @@ public sealed class SimilarityTests : IDisposable
         _media.ResetQuality();
         Assert.Equal(4, _media.GetQualityBacklog().Count);
     }
+
+    [Fact]
+    public void Moments_are_similar_shots_taken_one_after_another_and_never_drift_or_run_long()
+    {
+        var a = Embedding.Quantize(Direction((0, 1)));
+        var a2 = Embedding.Quantize(Direction((0, 1), (1, 0.2f))); // cos 0.98 with a
+        var b = Embedding.Quantize(Direction((1, 1)));             // something else
+        // A series that turns 15° a shot: each like the one before (0.97), the third no longer like the first (0.87).
+        sbyte[] Turned(double degrees) => Embedding.Quantize(Direction((2, (float)Math.Cos(degrees * Math.PI / 180)), (3, (float)Math.Sin(degrees * Math.PI / 180))));
+        var index = new SimilarityIndex(
+            [1, 2, 3, 4, 5, 10, 11, 12, 13, 20, 21, 22, 23],
+            [.. a, .. a2, .. b, .. a, .. a, .. a, .. a, .. a, .. a, .. Turned(0), .. Turned(15), .. Turned(30), .. Turned(45)]);
+        (long, long)[] photos =
+        [
+            (1, 0), (2, 30), (3, 60), (4, 90), // 4 is the same shot again, after something else
+            (5, 400),                          // the same, but too long after
+            (6, 410),                          // no embedding: on its own
+            (10, 1000), (11, 1100), (12, 1200), (13, 1310), // each within two minutes, but 13 would make it 310 seconds long
+            (20, 2000), (21, 2010), (22, 2020), (23, 2030),
+        ];
+
+        var moments = Moments.Find(photos, index);
+
+        Assert.Equal(new Dictionary<long, long>
+        {
+            [1] = 1, [2] = 1, [4] = 1,
+            [10] = 10, [11] = 10, [12] = 10,
+            [20] = 20, [21] = 20, [22] = 22, [23] = 22,
+        }, moments);
+    }
+
+    [Fact]
+    public void One_per_moment_shows_the_best_of_each_where_it_was_and_a_moment_shows_them_all()
+    {
+        var first = Add("burst1.jpg");
+        var second = Add("burst2.jpg");
+        var third = Add("burst3.jpg");
+        var alone = Add("alone.jpg");
+        var video = Add("clip.mp4", kind: MediaKind.Video);
+        using (var db = _database.Open()) db.Execute("UPDATE Media SET DateTaken = Id * 10");
+        Assert.Equal([first, second, third, alone], _media.GetMomentCandidates().Select(c => c.Id)); // photos, in the order taken
+
+        var burst = new Dictionary<long, long> { [first] = first, [second] = first, [third] = first };
+        Assert.Equal(3, _media.SetMoments(burst));
+        Assert.Equal(0, _media.SetMoments(burst)); // only what changed is written
+        Assert.Equal(first, _media.Get(third)!.MomentId);
+        Assert.Equal(3, _media.GetMomentSize(first));
+        Assert.Equal((1L, 3L), _media.GetMomentStats());
+        _media.SetQuality([(second, 5.5), (third, 5.0)]);
+
+        List<(long Id, int Size)> Shown(MediaFilter filter) => [.. _media.Query(filter with { OnePerMoment = true }).Select(m => (m.Id, m.MomentSize))];
+        var oldest = new MediaFilter { Order = MediaOrder.Oldest };
+        // The best looking stands for the moment, with its size; one on its own is shown as ever.
+        Assert.Equal([(second, 3), (alone, 0), (video, 0)], Shown(oldest));
+        Assert.Equal(3, _media.Count(oldest with { OnePerMoment = true }));
+        // Stars come first.
+        _media.SetRating([third], 4);
+        Assert.Equal([(third, 3), (alone, 0), (video, 0)], Shown(oldest));
+        // Only the ones that match the other filters stand for it, but the size counts all of them.
+        Assert.Equal([(second, 3)], Shown(oldest with { MinQuality = PhotoQuality.Great }));
+        // A moment: all of it, whatever One per moment says.
+        Assert.Equal([first, second, third], _media.Query(new MediaFilter { MomentId = first, Order = MediaOrder.Oldest, OnePerMoment = true }).Select(m => m.Id));
+        Assert.Equal(3, _media.Count(new MediaFilter { MomentId = first, OnePerMoment = true }));
+
+        // Best looking first, even in an album (which otherwise keeps its own order).
+        var collections = new CollectionRepository(_database);
+        var album = collections.CreateAlbum("Calendar");
+        collections.AddToAlbum(album, [first, second, third]);
+        Assert.Equal([first, second, third], _media.Query(new MediaFilter { AlbumId = album }).Select(m => m.Id));
+        Assert.Equal([second, third, first], _media.Query(new MediaFilter { AlbumId = album, Order = MediaOrder.BestLooking }).Select(m => m.Id));
+
+        // Grouped again: one left out is on its own once more.
+        Assert.Equal(1, _media.SetMoments(new Dictionary<long, long> { [first] = first, [second] = first }));
+        Assert.Null(_media.Get(third)!.MomentId);
+        Assert.Equal([(second, 2), (third, 0), (alone, 0), (video, 0)], Shown(oldest));
+    }
 }

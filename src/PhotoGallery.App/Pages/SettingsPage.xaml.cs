@@ -117,6 +117,10 @@ public sealed partial class SettingsPage : Page
         QualityStatsText.Text = judgeable == 0 ? ""
             : $"{judged:N0} of {judgeable:N0} compared photos and videos judged for quality · {great:N0} great, {best:N0} of them the best" +
               (judged < judgeable && !similar.IsWorking && App.Services.Settings.FindSimilarInBackground ? " · judging…" : "");
+        var (moments, inMoments) = await Task.Run(App.Services.Media.GetMomentStats);
+        MomentStatsText.Text = moments == 0 ? ""
+            : $"{inMoments:N0} photos are in {moments:N0} moments (series of similar shots); “One per moment” shows only the best of each, " +
+              $"{inMoments - moments:N0} fewer";
     }
 
     private async Task RefreshCompressionAsync()

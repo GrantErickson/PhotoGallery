@@ -31,7 +31,7 @@ public sealed class MediaRepository(GalleryDatabase database)
 {
     private const string SummaryColumns =
         "m.Id, m.Kind, m.DateTaken, m.Motion, m.Rating, m.DurationMs, m.IsScreenshot, EXISTS (SELECT 1 FROM Edits e WHERE e.MediaId = m.Id) AS IsEdited, " +
-        "m.DerivedFromId IS NOT NULL AS IsDerived, " +
+        "m.DerivedFromId IS NOT NULL AS IsDerived, m.Quality, m.MomentId, " +
         "(SELECT CAST(round((min(f.BoxX) + max(f.BoxX + f.BoxW)) * 5000) AS INTEGER) * 100000 + CAST(round((min(f.BoxY) + max(f.BoxY + f.BoxH)) * 5000) AS INTEGER) " +
         "FROM MediaFaces f WHERE f.MediaId = m.Id AND f.BoxX IS NOT NULL) AS FaceFocus";
 
@@ -260,14 +260,46 @@ public sealed class MediaRepository(GalleryDatabase database)
     {
         var (sql, parameters) = BuildQuery(filter, SummaryColumns);
         using var db = database.Open();
-        return db.Query<MediaSummary>(sql, parameters).AsList();
+        var items = db.Query<MediaSummary>(sql, parameters).AsList();
+        return filter is { OnePerMoment: true, MomentId: null } ? BestOfEachMoment(db, items) : items;
     }
 
     public long Count(MediaFilter filter)
     {
+        if (filter is { OnePerMoment: true, MomentId: null }) return Query(filter).Count;
         var (sql, parameters) = BuildQuery(filter, "count(*)", ordered: false);
         using var db = database.Open();
         return db.ExecuteScalar<long>(sql, parameters);
+    }
+
+    /// <summary>
+    /// Of the photos of each moment that are in the list, only the best (the highest rated, then the best looking, then
+    /// the first listed), where it is in the list, with its moment's size: a photo hidden by the other filters doesn't
+    /// stand for its moment, but the size counts every photo of it (they're all shown when the moment is opened).
+    /// </summary>
+    private static List<MediaSummary> BestOfEachMoment(SqliteConnection db, List<MediaSummary> items)
+    {
+        var best = new Dictionary<long, MediaSummary>();
+        foreach (var item in items)
+            if (item.MomentId is { } moment && (!best.TryGetValue(moment, out var current) || Better(item, current)))
+                best[moment] = item;
+        if (best.Count == 0) return items;
+        var sizes = db.Query<(long Moment, int Size)>(
+            "SELECT MomentId, count(*) FROM Media WHERE MomentId IS NOT NULL AND IsHidden = 0 GROUP BY MomentId").ToDictionary(s => s.Moment, s => s.Size);
+        var kept = new List<MediaSummary>(items.Count);
+        foreach (var item in items)
+        {
+            if (item.MomentId is { } moment)
+            {
+                if (!ReferenceEquals(best[moment], item)) continue;
+                item.MomentSize = sizes.GetValueOrDefault(moment, 1);
+            }
+            kept.Add(item);
+        }
+        return kept;
+
+        static bool Better(MediaSummary a, MediaSummary b) =>
+            a.Rating != b.Rating ? a.Rating > b.Rating : (a.Quality ?? 0) > (b.Quality ?? 0);
     }
 
     /// <summary>
@@ -342,6 +374,11 @@ public sealed class MediaRepository(GalleryDatabase database)
             sql.Append(" AND m.Id IN (SELECT MediaId FROM MediaPlaces WHERE PlaceId = @placeId)");
             p.Add("placeId", placeId);
         }
+        if (f.MomentId is { } momentId)
+        {
+            sql.Append(" AND m.MomentId = @momentId");
+            p.Add("momentId", momentId);
+        }
         if (f.PersonId is { } personId)
         {
             sql.Append(" AND m.Id IN (SELECT MediaId FROM MediaFaces WHERE PersonId = @personId)");
@@ -382,10 +419,10 @@ public sealed class MediaRepository(GalleryDatabase database)
         if (f.Located) sql.Append(" AND m.Latitude IS NOT NULL");
 
         if (ordered)
-            sql.Append(f.AlbumId is not null ? " ORDER BY am.SortOrder, m.DateTaken"
+            sql.Append(f.Order == MediaOrder.BestLooking ? " ORDER BY m.Quality IS NULL, m.Quality DESC, m.DateTaken DESC, m.Id DESC"
+                : f.AlbumId is not null ? " ORDER BY am.SortOrder, m.DateTaken"
                 : f.Order == MediaOrder.Blurriest ? " ORDER BY m.Sharpness, m.DateTaken DESC"
                 : f.Order == MediaOrder.Listed && f.Ids is not null ? " ORDER BY listed.key"
-                : f.Order == MediaOrder.BestLooking ? " ORDER BY m.Quality IS NULL, m.Quality DESC, m.DateTaken DESC, m.Id DESC"
                 : f.Order == MediaOrder.Oldest ? " ORDER BY m.DateTaken, m.Id"
                 : " ORDER BY m.DateTaken DESC, m.Id DESC");
         return (sql.ToString(), p);
@@ -625,6 +662,49 @@ public sealed class MediaRepository(GalleryDatabase database)
                    coalesce(sum(m.Quality >= @great AND NOT {Clutter}), 0), coalesce(sum(m.Quality >= @best AND NOT {Clutter}), 0)
             {Embedded}
             """, new { great = Similarity.PhotoQuality.Great, best = Similarity.PhotoQuality.Best });
+    }
+
+    /// <summary>Every photo (not videos), in the order taken: what <see cref="Similarity.Moments"/> groups.</summary>
+    public List<(long Id, long Taken)> GetMomentCandidates()
+    {
+        using var db = database.Open();
+        return db.Query<(long, long)>("SELECT Id, DateTaken FROM Media WHERE IsHidden = 0 AND Kind IN (1, 3) ORDER BY DateTaken, Id").AsList();
+    }
+
+    /// <summary>
+    /// Sets every photo's moment: the ones given join theirs, every other photo is on its own. Only what changed is
+    /// written; returns how many photos changed.
+    /// </summary>
+    public int SetMoments(IReadOnlyDictionary<long, long> moments)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        var current = db.Query<(long Id, long Moment)>("SELECT Id, MomentId FROM Media WHERE MomentId IS NOT NULL", transaction: tx)
+            .ToDictionary(c => c.Id, c => c.Moment);
+        var changed = 0;
+        foreach (var (id, moment) in moments)
+            if (!current.TryGetValue(id, out var was) || was != moment)
+                changed += db.Execute("UPDATE Media SET MomentId = @moment WHERE Id = @id", new { id, moment }, tx);
+        foreach (var id in current.Keys)
+            if (!moments.ContainsKey(id))
+                changed += db.Execute("UPDATE Media SET MomentId = NULL WHERE Id = @id", new { id }, tx);
+        tx.Commit();
+        return changed;
+    }
+
+    /// <summary>How many photos a moment has.</summary>
+    public int GetMomentSize(long momentId)
+    {
+        using var db = database.Open();
+        return db.ExecuteScalar<int>("SELECT count(*) FROM Media WHERE MomentId = @momentId AND IsHidden = 0", new { momentId });
+    }
+
+    /// <summary>Moments in the timeline (not utility shots), and how many photos are in them.</summary>
+    public (long Moments, long Photos) GetMomentStats()
+    {
+        using var db = database.Open();
+        return db.QuerySingle<(long, long)>(
+            $"SELECT count(DISTINCT m.MomentId), count(m.MomentId) FROM Media m WHERE m.MomentId IS NOT NULL AND m.IsHidden = 0 AND NOT {Clutter}");
     }
 
     public void SetMotion(long id, MotionSource motion)

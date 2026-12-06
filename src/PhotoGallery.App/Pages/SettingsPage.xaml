@@ -153,6 +153,7 @@
                 <TextBlock x:Name="SimilarStatsText" TextWrapping="Wrap" />
                 <TextBlock x:Name="UtilityStatsText" TextWrapping="Wrap" />
                 <TextBlock x:Name="QualityStatsText" TextWrapping="Wrap" />
+                <TextBlock x:Name="MomentStatsText" TextWrapping="Wrap" />
             </StackPanel>
 
             <StackPanel Spacing="8">

@@ -421,6 +421,13 @@ public sealed class GalleryDatabase
         ALTER TABLE Media ADD COLUMN Quality REAL;
         CREATE INDEX IX_Media_Quality ON Media(Quality) WHERE Quality IS NOT NULL;
         """,
+        // v25: moments (Similarity.Moments): series of similar photos taken one after another, so a gallery can show the
+        // best of each. MomentId is the moment's first photo's id (a label: it stays when that photo goes); null for a
+        // photo on its own.
+        """
+        ALTER TABLE Media ADD COLUMN MomentId INTEGER;
+        CREATE INDEX IX_Media_Moment ON Media(MomentId) WHERE MomentId IS NOT NULL;
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

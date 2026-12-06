@@ -8,8 +8,9 @@ namespace PhotoGallery.App.Services;
 /// Similar photos and searching by description, with OpenAI's CLIP ViT-L/14: every photo and video gets an embedding
 /// from its thumbnail, in the background on the graphics card (<see cref="EmbedderClient"/>), newest first. Searches
 /// compare embeddings in memory. The model (about 860 MB) is downloaded from Hugging Face on first use. Once every
-/// item has one, photos are scored as utility shots or not (<see cref="UtilityShots"/>), and photos and videos for how
-/// good they look (<see cref="PhotoQuality"/>). Events are raised on a background thread.
+/// item has one, photos are scored as utility shots or not (<see cref="UtilityShots"/>), photos and videos for how
+/// good they look (<see cref="PhotoQuality"/>), and photos are grouped into moments (<see cref="Moments"/>). Events are
+/// raised on a background thread.
 /// </summary>
 public sealed class EmbeddingService(AppServices services) : IDisposable
 {
@@ -32,6 +33,8 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
     private int _started;
     private DateTime _lastUse;
     private (sbyte[][] Records, sbyte[][] Memories)? _utilityDescriptions;
+    /// <summary>Moments are grouped again after the app starts and once new embeddings are in.</summary>
+    private bool _momentsStale = true;
 
     public event Action? StateChanged;
 
@@ -146,7 +149,8 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
                 // Both, then views re-query once if either changed what they show.
                 var utility = await ScoreUtilityAsync(index);
                 var quality = await ScoreQualityAsync(index);
-                if (utility || quality) services.Indexing.RaiseLibraryChanged();
+                var moments = await FindMomentsAsync(index);
+                if (utility || quality || moments) services.Indexing.RaiseLibraryChanged();
                 IsWorking = false;
                 StateChanged?.Invoke();
                 // Keep the model loaded a while for searches, then give the graphics card its memory back.
@@ -169,6 +173,7 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
                     for (var k = 0; k < readable.Count; k++)
                         if (vectors[k] is { } v) results[readable[k]].Item2 = Embedding.Quantize(v);
                     services.Embeddings.Save(results);
+                    _momentsStale = true;
                     foreach (var (id, vector) in results)
                         if (vector is not null) index.Add(id, vector);
                     _lastUse = DateTime.UtcNow;
@@ -270,6 +275,36 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
         catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TimeoutException or System.ComponentModel.Win32Exception)
         {
             Log.Error("Scoring photo quality failed", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Groups every photo into moments (series of similar photos taken one after another) when there are new
+    /// embeddings or the way of grouping changed: about two seconds for the whole library. True if any photo's moment
+    /// changed (views should re-query).
+    /// </summary>
+    private async Task<bool> FindMomentsAsync(SimilarityIndex index)
+    {
+        const string VersionKey = "MomentsVersion";
+        try
+        {
+            var version = Moments.Version.ToString(CultureInfo.InvariantCulture);
+            if (!_momentsStale && services.Media.GetSyncValue(VersionKey) == version) return false;
+            _momentsStale = false;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var changed = await Task.Run(() =>
+            {
+                var photos = services.Media.GetMomentCandidates();
+                return services.Media.SetMoments(Moments.Find(photos, index));
+            });
+            services.Media.SetSyncValue(VersionKey, version);
+            Log.Info($"Grouped photos into moments in {clock.ElapsedMilliseconds:N0} ms: {changed:N0} changed");
+            return changed > 0;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Log.Error("Grouping photos into moments failed", ex);
             return false;
         }
     }

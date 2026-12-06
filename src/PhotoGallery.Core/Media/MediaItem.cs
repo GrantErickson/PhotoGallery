@@ -35,6 +35,8 @@ public sealed class MediaItem
     public bool? UtilityOverride { get; set; }
     /// <summary>How good it looks, about 1–10 (see <see cref="Similarity.PhotoQuality"/>); null until scored.</summary>
     public double? Quality { get; set; }
+    /// <summary>The series of similar photos taken one after another it belongs to (see <see cref="Similarity.Moments"/>); null on its own.</summary>
+    public long? MomentId { get; set; }
     public string? ContentId { get; set; }
     public long MotionOffset { get; set; }
     public long MotionLength { get; set; }

@@ -163,7 +163,8 @@ public sealed class RemoteAccessService(AppServices services) : IRemoteLibrary
             var transcript = services.Transcripts.Get(item.Id) is { HasSpeech: true } said ? TranscriptFormatter.Paragraphs(said.Segments) : null;
             var tags = services.Collections.GetTagsFor(item.Id).Select(t => new TagOnPhoto(t.Id, t.Name, t.IsUserTag)).ToList();
             return new MediaDetails(place, people, photoText?.Text, transcript, services.Edits.Get(item.Id) is not null,
-                boxes, photoText?.Lines, tags, services.Collections.GetAlbumsContaining(item.Id));
+                boxes, photoText?.Lines, tags, services.Collections.GetAlbumsContaining(item.Id),
+                item.MomentId is { } moment ? services.Media.GetMomentSize(moment) : 0);
         }, ct);
     }
 

@@ -113,7 +113,7 @@ public sealed class RemoteServerTests : IAsyncLifetime
         File.WriteAllBytes(_library.Thumbnail, [0xFF, 0xD8, 0xFF, 0xD9]);
         var video = Path.Combine(_dir, "clip.mov");
         File.WriteAllBytes(video, Enumerable.Range(0, 1000).Select(i => (byte)i).ToArray());
-        _library.Items.Add(new MediaItem { Id = 1, FileName = "IMG_0001.HEIC", Path = Path.Combine(_dir, "IMG_0001.HEIC"), Kind = MediaKind.Photo, DateTaken = 1_700_000_000, Motion = MotionSource.Cloud, Rating = 3, Quality = 5.25 });
+        _library.Items.Add(new MediaItem { Id = 1, FileName = "IMG_0001.HEIC", Path = Path.Combine(_dir, "IMG_0001.HEIC"), Kind = MediaKind.Photo, DateTaken = 1_700_000_000, Motion = MotionSource.Cloud, Rating = 3, Quality = 5.25, MomentId = 77 });
         _library.Items.Add(new MediaItem { Id = 2, FileName = "clip.mov", Path = video, Kind = MediaKind.Video, DateTaken = 1_690_000_000, DurationMs = 12_400 });
 
         _server = await RemoteServer.StartAsync(_library, new RemoteServerOptions
@@ -343,6 +343,8 @@ public sealed class RemoteServerTests : IAsyncLifetime
         Assert.Equal(JsonValueKind.Null, details.GetProperty("qualityLevel").ValueKind);
         var scored = await _client.GetFromJsonAsync<JsonElement>("api/media/1", ct);
         Assert.Equal((5.25, "great"), (scored.GetProperty("quality").GetDouble(), scored.GetProperty("qualityLevel").GetString()));
+        Assert.Equal((77L, 4), (scored.GetProperty("moment").GetInt64(), scored.GetProperty("momentSize").GetInt32()));
+        Assert.Equal(JsonValueKind.Null, details.GetProperty("moment").ValueKind); // on its own
 
         _library.AllowChanges = true;
         using var deleted = await _client.SendAsync(Post("api/media/delete", new { ids = new[] { 2 } }), ct);
@@ -433,6 +435,20 @@ public sealed class RemoteServerTests : IAsyncLifetime
         Assert.Equal(PhotoQuality.Great, (await FilterAsync("quality=great")).MinQuality);
         Assert.Null((await FilterAsync("quality=nonsense")).MinQuality);
         Assert.Equal(MediaOrder.BestLooking, (await FilterAsync("section=search&q=lake&sort=looks")).Order);
+        var best = await FilterAsync("moments=1&sort=looks");
+        Assert.Equal((true, MediaOrder.BestLooking), (best.OnePerMoment, best.Order));
+        Assert.Equal(MediaOrder.Newest, (await FilterAsync("sort=oldest")).Order); // only search sorts otherwise
+        Assert.Equal(MediaOrder.Blurriest, (await FilterAsync("section=blurry&sort=looks")).Order);
+        var moment = await FilterAsync("section=moment&id=77&moments=1&sort=looks");
+        Assert.Equal((77L, false, MediaOrder.Oldest, true), (moment.MomentId, moment.OnePerMoment, moment.Order, moment.IncludeScreenshots));
+
+        // One per moment: how many photos the moment each one stands for has, and which moment it is.
+        var collapsed = await _client.GetFromJsonAsync<JsonElement>("api/items?moments=1", ct);
+        Assert.Equal([4, 0], collapsed.GetProperty("moments").EnumerateArray().Select(e => e.GetInt32()));
+        Assert.Equal(77, collapsed.GetProperty("momentIds")[0].GetInt64());
+        Assert.Equal(JsonValueKind.Null, collapsed.GetProperty("momentIds")[1].ValueKind);
+        var plain = await _client.GetFromJsonAsync<JsonElement>("api/items", ct);
+        Assert.Equal(JsonValueKind.Null, plain.GetProperty("moments").ValueKind);
 
         using var unknown = await _client.GetAsync("api/items?section=nowhere", ct);
         Assert.Equal(HttpStatusCode.BadRequest, unknown.StatusCode);
@@ -602,7 +618,11 @@ public sealed class RemoteServerTests : IAsyncLifetime
         {
             LastFilter = filter;
             var items = filter.Ids is { } ids ? ids.Select(id => Items.First(i => i.Id == id)) : Items;
-            return items.Select(i => new MediaSummary { Id = i.Id, Kind = i.Kind, DateTaken = i.DateTaken, Motion = i.Motion, Rating = i.Rating, DurationMs = i.DurationMs }).ToList();
+            return items.Select(i => new MediaSummary
+            {
+                Id = i.Id, Kind = i.Kind, DateTaken = i.DateTaken, Motion = i.Motion, Rating = i.Rating, DurationMs = i.DurationMs,
+                MomentId = i.MomentId, MomentSize = filter.OnePerMoment && i.MomentId is not null ? 4 : 0,
+            }).ToList();
         }
 
         public Task<(List<long> Ids, bool Pictures)> SearchAsync(string text, bool exact, CancellationToken ct)
@@ -620,7 +640,8 @@ public sealed class RemoteServerTests : IAsyncLifetime
             Faces: [new FaceInPhoto(7, "Grant", 0.25, 0.1, 0.2, 0.2)],
             TextLines: [new OcrLine([new OcrWord("EXIT", 0.5, 0.5, 0.1, 0.05)])],
             Tags: [new TagOnPhoto(9, "holiday", true)],
-            Albums: [3]));
+            Albums: [3],
+            MomentSize: item.MomentId is null ? 0 : 4));
 
         public List<PersonRow> GetPeople(bool includeHidden) => [new PersonRow { Id = 7, Name = "Grant", Count = 12 }];
 

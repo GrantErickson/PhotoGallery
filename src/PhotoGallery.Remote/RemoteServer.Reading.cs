@@ -144,6 +144,9 @@ public sealed partial class RemoteServer
                 // How good it looks (PhotoQuality, about 1–10) and its level: null, or good, great or best.
                 quality = item.Quality,
                 qualityLevel = PhotoQuality.LevelOf(item.Quality) is var level and not QualityLevel.Any ? level.ToString().ToLowerInvariant() : null,
+                // The series of similar shots it's one of (section=moment&id=…), and how many photos that has.
+                moment = details.MomentSize > 1 ? item.MomentId : null,
+                momentSize = details.MomentSize > 1 ? details.MomentSize : 0,
             });
         });
         app.MapGet("/api/media/{id:long}/similar", async ctx =>
@@ -191,7 +194,8 @@ public sealed partial class RemoteServer
 
     /// <summary>
     /// The filter for /api/items: a section (with its id or day), then the filters every list has (kind, people,
-    /// rating, quality, Live Photos only, screenshots). Writes the error itself and returns null if the request is wrong.
+    /// rating, quality, one per moment, best looking first, Live Photos only, screenshots). Writes the error itself and
+    /// returns null if the request is wrong.
     /// </summary>
     private async Task<(MediaFilter Filter, bool? Pictures)?> FilterFromAsync(HttpContext ctx)
     {
@@ -209,6 +213,8 @@ public sealed partial class RemoteServer
                 _ => QualityLevel.Any,
             }),
             MotionOnly = q["live"] == "1",
+            OnePerMoment = q["moments"] == "1",
+            Order = q["sort"] == "looks" ? MediaOrder.BestLooking : MediaOrder.Newest,
         };
         bool? pictures = null;
         bool? screenshots = null; // the section's own choice, unless the screenshots filter says otherwise
@@ -239,6 +245,10 @@ public sealed partial class RemoteServer
                 break;
             case "tag" when long.TryParse(q["id"], out var tagId):
                 filter = filter with { TagId = tagId };
+                screenshots = true;
+                break;
+            case "moment" when long.TryParse(q["id"], out var momentId):
+                filter = filter with { MomentId = momentId, OnePerMoment = false, Order = MediaOrder.Oldest };
                 screenshots = true;
                 break;
             case "folder" when long.TryParse(q["id"], out var folderId):
@@ -297,7 +307,8 @@ public sealed partial class RemoteServer
 
     /// <summary>
     /// A list as three parallel arrays (ids, dates and flags), small enough for the whole timeline: flags are 1 = video,
-    /// 2 = Live Photo, 4·rating, and 32·seconds for a video's length.
+    /// 2 = Live Photo, 4·rating, and 32·seconds for a video's length. With one per moment, a fourth: how many photos the
+    /// moment each one stands for has (0 when it's on its own), and the moment (section=moment&amp;id=…).
     /// </summary>
     private async Task WriteItemsAsync(HttpContext ctx, MediaFilter filter, bool? pictures)
     {
@@ -305,16 +316,23 @@ public sealed partial class RemoteServer
         var list = new long[items.Count];
         var dates = new long[items.Count];
         var flags = new long[items.Count];
+        var moments = filter is { OnePerMoment: true, MomentId: null } ? new int[items.Count] : null;
+        var momentIds = moments is null ? null : new long?[items.Count];
         for (var i = 0; i < items.Count; i++)
         {
             var item = items[i];
+            if (moments is not null && item.StandsForMoment)
+            {
+                moments[i] = item.MomentSize;
+                momentIds![i] = item.MomentId;
+            }
             list[i] = item.Id;
             dates[i] = item.DateTaken;
             var video = item.Kind == MediaKind.Video;
             flags[i] = (video ? 1L : 0L) + (HasMotion(item.Motion) ? 2L : 0L) + (Math.Clamp(item.Rating, 0, 5) << 2)
                        + (video ? (long)Math.Round(item.DurationMs / 1000.0) << 5 : 0L);
         }
-        await WriteJsonAsync(ctx, new { ids = list, dates, flags, pictures });
+        await WriteJsonAsync(ctx, new { ids = list, dates, flags, pictures, moments, momentIds });
     }
 
     private static List<long> ParseIds(StringValues value) =>

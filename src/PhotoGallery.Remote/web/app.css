@@ -224,6 +224,8 @@ button.primary { background: var(--accent); color: var(--accent-text); border-co
 .badge svg { width: 13px; height: 13px; }
 .badge.kind { right: 6px; bottom: 6px; }
 .badge.rating { left: 6px; bottom: 6px; color: var(--star); letter-spacing: -1px; }
+.badge.moment { right: 6px; top: 6px; pointer-events: auto; cursor: pointer; }
+.badge.moment:hover { background: rgba(0, 0, 0, .8); }
 .empty { padding: 48px 20px; text-align: center; color: var(--muted); max-width: 560px; margin: 0 auto; }
 .date-pill {
   position: absolute;

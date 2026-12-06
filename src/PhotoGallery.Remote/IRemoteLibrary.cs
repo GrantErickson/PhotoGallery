@@ -176,7 +176,8 @@ public sealed record MediaDetails(
     IReadOnlyList<FaceInPhoto>? Faces = null,
     IReadOnlyList<OcrLine>? TextLines = null,
     IReadOnlyList<TagOnPhoto>? Tags = null,
-    IReadOnlyList<long>? Albums = null);
+    IReadOnlyList<long>? Albums = null,
+    int MomentSize = 0);
 
 /// <summary>
 /// A duplicate scan on the host, shared by every remote viewer: started on request, runs in the background (it reads

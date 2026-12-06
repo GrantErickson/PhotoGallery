@@ -40,6 +40,13 @@ public sealed record MediaFilter
     public int MinRating { get; init; }
     /// <summary>Only items that look at least this good (<see cref="Similarity.PhotoQuality"/>; not ones not scored yet).</summary>
     public double? MinQuality { get; init; }
+    /// <summary>
+    /// Only the best photo of each moment (<see cref="Similarity.Moments"/>) among the ones that match: the highest rated,
+    /// then the best looking. It carries the moment's size (<see cref="MediaSummary.MomentSize"/>).
+    /// </summary>
+    public bool OnePerMoment { get; init; }
+    /// <summary>The photos of one moment.</summary>
+    public long? MomentId { get; init; }
     public long? FolderId { get; init; }
     public bool IncludeSubfolders { get; init; } = true;
     public long? AlbumId { get; init; }
@@ -84,6 +91,11 @@ public sealed class MediaSummary
     /// ten-thousandths of the upright picture's long side; null without face boxes. See <see cref="Focus"/>.
     /// </summary>
     public long? FaceFocus { get; set; }
+    public double? Quality { get; set; }
+    public long? MomentId { get; set; }
+    /// <summary>With <see cref="MediaFilter.OnePerMoment"/>: how many photos its moment has (0 when it isn't standing for one).</summary>
+    public int MomentSize { get; set; }
+    public bool StandsForMoment => MomentSize > 1;
 
     /// <summary>The faces' middle as fractions of the long side, if known (for cropping tiles around people).</summary>
     public (double X, double Y)? Focus => FaceFocus is { } f ? (f / 100000 / 10000.0, f % 100000 / 10000.0) : null;

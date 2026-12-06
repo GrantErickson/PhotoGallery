@@ -85,6 +85,8 @@ public sealed partial class GalleryPage : Page
         Gallery.AlbumId = request.AlbumId;
         Gallery.GroupMode = request.Group;
         Gallery.EmptyMessage = request.EmptyMessage ?? "Nothing here yet.";
+        Gallery.OffersBestFirst = request.Search is null;
+        Gallery.OffersMoments = request.Filter.MomentId is null;
         SearchBar.Visibility = request.Search is null ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
         if (request.Search is { } text)
         {

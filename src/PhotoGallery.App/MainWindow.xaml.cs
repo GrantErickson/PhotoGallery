@@ -492,6 +492,22 @@ public sealed partial class MainWindow : Window
             $"{item.FileName} first, then the most alike", Group: GroupMode.None));
     }
 
+    /// <summary>
+    /// All the photos of the moment a photo belongs to (<see cref="PhotoGallery.Core.Similarity.Moments"/>), oldest first,
+    /// with it selected. From the viewer, Back returns to it.
+    /// </summary>
+    public void ShowMoment(long id)
+    {
+        if (App.Services.Media.Get(id) is not { MomentId: { } moment } item) return;
+        var size = App.Services.Media.GetMomentSize(moment);
+        var request = new GalleryRequest("Moment",
+            new MediaFilter { MomentId = moment, Order = MediaOrder.Oldest, IncludeScreenshots = true },
+            $"{size:N0} similar photos taken one after another, {item.TakenLocal.ToString("D", CultureInfo.CurrentCulture)}",
+            Group: GroupMode.None, Reveal: id);
+        if (Viewer.Visibility == Visibility.Visible) NavigateFromViewer(() => ContentFrame.Navigate(typeof(GalleryPage), request));
+        else ContentFrame.Navigate(typeof(GalleryPage), request);
+    }
+
     // ---------- Viewer ----------
 
     /// <summary>Opens the viewer; <paramref name="owner"/> (the gallery it was opened from) lets Forward re-open it.</summary>
