@@ -117,14 +117,15 @@ public sealed partial class GalleryPage : Page
     private void SearchChoiceChanged()
     {
         if (_choosing || _request?.Search is not { } text) return;
-        _ = RunSearchAsync(text);
+        _ = RunSearchAsync(text, keepInView: true);
     }
 
     /// <summary>
     /// Best matches (what's in the picture as well as the words) or exact words only, then sorted by match, date or how
     /// good they look, and grouped by day, month or year when sorted by date.
     /// </summary>
-    private async Task RunSearchAsync(string text)
+    /// <param name="keepInView">The choices changed: keep the selected photo (or the one in view) in view.</param>
+    private async Task RunSearchAsync(string text, bool keepInView = false)
     {
         var version = ++_searchVersion;
         var exact = ExactToggle.IsChecked == true;
@@ -164,7 +165,7 @@ public sealed partial class GalleryPage : Page
             ? "No exact matches here. Turn off “Exact words” for photos that look like it, or loosen the filters."
             : "No matches here. Try loosening the filters.";
         Gallery.GroupMode = !byDate ? GroupMode.None : GroupBox.SelectedIndex switch { 1 => GroupMode.Day, 2 => GroupMode.Month, 3 => GroupMode.Year, _ => GroupMode.None };
-        Gallery.BaseFilter = new MediaFilter { Ids = found.Ids, Order = order, IncludeScreenshots = true };
+        Gallery.SetBaseFilter(new MediaFilter { Ids = found.Ids, Order = order, IncludeScreenshots = true }, keepInView);
     }
 
     private long? _personId;

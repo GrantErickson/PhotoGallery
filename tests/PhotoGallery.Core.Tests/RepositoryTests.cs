@@ -284,4 +284,73 @@ public sealed class RepositoryTests : IDisposable
         Assert.Null(_media.Get(a.Id));
         Assert.Empty(_media.Query(new MediaFilter { Text = "gone" }));
     }
+
+    [Fact]
+    public void Changing_filters_keeps_the_same_photo_in_view_or_shows_where_it_would_have_been()
+    {
+        var day = new DateTime(2024, 6, 1, 12, 0, 0);
+        var breakfast = Add("breakfast.jpg", taken: day.AddHours(-4)).Id;
+        var hike1 = Add("hike1.jpg", taken: day).Id;
+        var hike2 = Add("hike2.jpg", taken: day.AddSeconds(5)).Id;
+        var hike3 = Add("hike3.jpg", taken: day.AddSeconds(9)).Id;
+        var lunch = Add("lunch.jpg", taken: day.AddHours(1)).Id;
+        var sunset = Add("sunset.jpg", taken: day.AddHours(8)).Id;
+        var sameTime = Add("sunset2.jpg", taken: day.AddHours(8)).Id;
+        var unscored = Add("unscored.jpg", taken: day.AddHours(2)).Id;
+        _media.SetQuality([(breakfast, 4.1), (hike1, 5.0), (hike2, 5.6), (hike3, 4.8), (lunch, 4.4), (sunset, 5.9), (sameTime, 5.9)]);
+        _media.SetMoments(new Dictionary<long, long> { [hike1] = hike1, [hike2] = hike1, [hike3] = hike1 });
+        int Find(MediaFilter filter, long anchor, IReadOnlyList<MediaSummary>? before = null) =>
+            KeepInView.Find(_media.Query(filter), Summary(anchor), KeepInView.SortOf(filter), before);
+        MediaSummary Summary(long id) => _media.Query(MediaFilter.Timeline).Single(i => i.Id == id);
+        List<long> Ids(MediaFilter filter) => _media.Query(filter).Select(i => i.Id).ToList();
+
+        // Still there: the same photo, wherever the filter put it.
+        var good = new MediaFilter { MinQuality = 5.0 };
+        Assert.Equal(Ids(good).IndexOf(hike2), Find(good, hike2));
+        var best = MediaFilter.Timeline with { Order = MediaOrder.BestLooking };
+        Assert.Equal(1, Find(best, sunset)); // the same score and time as sunset2, which was added later: newest id first
+        Assert.Equal(0, Find(best, sameTime));
+
+        // Gone: the nearest in time, by date (lunch is an hour after hike3, the unscored photo two).
+        Assert.Equal(Ids(good).IndexOf(hike2), Find(good, lunch));
+        Assert.Equal(Ids(good).IndexOf(hike1), Find(good, breakfast));
+        Assert.Equal(Ids(good with { Order = MediaOrder.Oldest }).IndexOf(hike1), Find(good with { Order = MediaOrder.Oldest }, breakfast));
+        Assert.Equal(-1, Find(new MediaFilter { Kinds = KindFilter.Videos }, lunch));
+
+        // ...the best of its moment, one per moment.
+        var moments = new MediaFilter { OnePerMoment = true };
+        Assert.DoesNotContain(hike3, Ids(moments));
+        Assert.Equal(Ids(moments).IndexOf(hike2), Find(moments, hike3));
+        var deleted = _media.Query(MediaFilter.Timeline).Where(i => i.Id != hike2).ToList(); // the rest of the burst: the nearest
+        Assert.Equal(deleted.FindIndex(i => i.Id == hike3), KeepInView.Find(deleted, Summary(hike2), KeepInView.Sort.Newest, null));
+
+        // ...where it would come, best first: each photo's place, with it missing, is where it was.
+        var bestOrder = Ids(best);
+        Assert.Equal([sameTime, sunset, hike2, hike1, hike3, lunch, breakfast, unscored], bestOrder);
+        foreach (var id in bestOrder.Except([hike1, hike2, hike3]))
+        {
+            var others = _media.Query(best).Where(i => i.Id != id).ToList();
+            Assert.Equal(Math.Min(bestOrder.IndexOf(id), others.Count - 1), KeepInView.Find(others, Summary(id), KeepInView.Sort.BestLooking, null));
+        }
+        var great = best with { MinQuality = 5.1 };
+        Assert.Equal(Ids(great).IndexOf(hike2), Find(great, hike1)); // the rest of its moment comes before where it would
+
+        // ...in an album's own order, its nearest neighbour there that's still shown (the next one first).
+        var album = _collections.CreateAlbum("Trip");
+        _collections.AddToAlbum(album, [sunset, breakfast, lunch, hike1, unscored]);
+        var inAlbum = new MediaFilter { AlbumId = album };
+        var before = _media.Query(inAlbum);
+        var goodInAlbum = inAlbum with { MinQuality = 5.0 };
+        Assert.Equal([sunset, hike1], Ids(goodInAlbum));
+        Assert.Equal(0, Find(goodInAlbum, breakfast, before)); // sunset just before it, nearer than hike1 two after
+        Assert.Equal(1, Find(goodInAlbum, lunch, before)); // hike1 just after it (breakfast before it is gone)
+        Assert.Equal(1, Find(goodInAlbum, unscored, before)); // the last: hike1 before it
+        Assert.Equal(-1, Find(goodInAlbum, breakfast)); // no list to go by
+
+        Assert.Equal(KeepInView.Sort.Newest, KeepInView.SortOf(MediaFilter.Timeline));
+        Assert.Equal(KeepInView.Sort.Newest, KeepInView.SortOf(new MediaFilter { Order = MediaOrder.Listed }));
+        Assert.Equal(KeepInView.Sort.Own, KeepInView.SortOf(new MediaFilter { Ids = [1], Order = MediaOrder.Listed }));
+        Assert.Equal(KeepInView.Sort.BestLooking, KeepInView.SortOf(inAlbum with { Order = MediaOrder.BestLooking }));
+        Assert.Equal(KeepInView.Sort.Own, KeepInView.SortOf(new MediaFilter { Order = MediaOrder.Blurriest }));
+    }
 }

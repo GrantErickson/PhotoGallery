@@ -122,7 +122,7 @@ public sealed partial class GalleryView : UserControl
         }
         _people.Clear();
         _people.UnionWith(filters.People);
-        PeopleChanged();
+        PeopleChanged(keepInView: false);
     }
 
     private bool _screenshotsChosen;
@@ -131,18 +131,21 @@ public sealed partial class GalleryView : UserControl
     public MediaFilter? BaseFilter
     {
         get => _baseFilter;
-        set
+        set => SetBaseFilter(value, keepInView: false);
+    }
+
+    /// <param name="keepInView">The same view seen another way (search results sorted or grouped otherwise): as with the filter bar, keep the selection and the photo in view.</param>
+    public void SetBaseFilter(MediaFilter? value, bool keepInView)
+    {
+        // Views that show screenshots anyway (search, folders) start with them included.
+        if (value is { IncludeScreenshots: true } && (_baseFilter is null || !_baseFilter.IncludeScreenshots) && ScreenshotBox.SelectedIndex == 0 && !_screenshotsChosen)
         {
-            // Views that show screenshots anyway (search, folders) start with them included.
-            if (value is { IncludeScreenshots: true } && (_baseFilter is null || !_baseFilter.IncludeScreenshots) && ScreenshotBox.SelectedIndex == 0 && !_screenshotsChosen)
-            {
-                _settingScreenshots = true;
-                ScreenshotBox.SelectedIndex = 1;
-                _settingScreenshots = false;
-            }
-            _baseFilter = value;
-            if (_loaded) _ = ReloadAsync();
+            _settingScreenshots = true;
+            ScreenshotBox.SelectedIndex = 1;
+            _settingScreenshots = false;
         }
+        _baseFilter = value;
+        if (_loaded) _ = ReloadAsync(keepInView);
     }
 
     private MediaFilter? EffectiveFilter => _baseFilter is not { } f ? null : f with
@@ -193,13 +196,22 @@ public sealed partial class GalleryView : UserControl
 
     private void OnLibraryChanged() => DispatcherQueue.TryEnqueue(() => _ = ReloadAsync(keepPosition: true));
 
-    /// <param name="anchorId">The item to keep in view (default: the first one visible now, with <paramref name="keepPosition"/>).</param>
-    public async Task ReloadAsync(bool keepPosition = false, long? anchorId = null)
+    /// <param name="keepPosition">
+    /// The same view with other filters (or reloaded): keep what's selected, and keep the photo in view (a selected one,
+    /// else the one in the middle) where it is on screen, or if it's gone what stands in for it (<see cref="KeepInView"/>).
+    /// </param>
+    public async Task ReloadAsync(bool keepPosition = false)
     {
         if (EffectiveFilter is not { } filter) return;
         var version = ++_loadVersion;
         Busy.IsActive = true;
-        var anchor = anchorId ?? (keepPosition ? FirstVisibleItem()?.Id : null);
+        var spot = keepPosition ? CurrentSpot() : null;
+        if (!keepPosition)
+        {
+            _chosen.Clear();
+            _standIn = null;
+            _leftSort = null;
+        }
         List<MediaSummary> items;
         try
         {
@@ -214,28 +226,41 @@ public sealed partial class GalleryView : UserControl
         }
         if (version != _loadVersion) return;
 
+        var before = _items;
+        var sortBefore = _shownSort;
+        var sort = KeepInView.SortOf(filter);
         _items = items;
+        _shownSort = sort;
         _shown = true;
         MarkDayStarts(items, dateOrdered: !Flat && Grouping == GroupMode.Month);
         _lastSelection.Clear();
         _previousSelection.Clear();
-        if (AlbumId is not null && !BestFirst && !filter.OnePerMoment)
+        _reloading = true; // the grid's own selection changes now aren't the user's
+        try
         {
-            // Albums keep their own order and can be rearranged by dragging (all of them, in their order).
-            _albumOrder = new System.Collections.ObjectModel.ObservableCollection<MediaSummary>(items);
-            Grid.CanReorderItems = Grid.AllowDrop = true;
-            Grid.ItemsSource = _albumOrder;
+            if (AlbumId is not null && !BestFirst && !filter.OnePerMoment)
+            {
+                // Albums keep their own order and can be rearranged by dragging (all of them, in their order).
+                _albumOrder = new System.Collections.ObjectModel.ObservableCollection<MediaSummary>(items);
+                Grid.CanReorderItems = Grid.AllowDrop = true;
+                Grid.ItemsSource = _albumOrder;
+            }
+            else
+            {
+                // Timeline views are grouped by month (headers inside the grid); the jump list navigates between them.
+                Grid.CanReorderItems = Grid.AllowDrop = false;
+                _albumOrder = null;
+                Grid.ItemsSource = Grouping == GroupMode.None
+                    ? items
+                    : new Microsoft.UI.Xaml.Data.CollectionViewSource { IsSourceGrouped = true, Source = MonthGroup.Split(items, Grouping) }.View;
+            }
+            CountText.Text = items.Count == 1 ? "1 item" : $"{items.Count:N0} items";
+            if (keepPosition) SelectAgain(items);
         }
-        else
+        finally
         {
-            // Timeline views are grouped by month (headers inside the grid); the jump list navigates between them.
-            Grid.CanReorderItems = Grid.AllowDrop = false;
-            _albumOrder = null;
-            Grid.ItemsSource = Grouping == GroupMode.None
-                ? items
-                : new Microsoft.UI.Xaml.Data.CollectionViewSource { IsSourceGrouped = true, Source = MonthGroup.Split(items, Grouping) }.View;
+            _reloading = false;
         }
-        CountText.Text = items.Count == 1 ? "1 item" : $"{items.Count:N0} items";
         JumpList.Visibility = Flat ? Visibility.Collapsed : Visibility.Visible;
         EmptyText.Text = QualityBox.SelectedIndex > 0
             ? $"{EmptyMessage}\nThe quality filter shows only photos judged that good, once they've been compared (Settings › Similar photos)."
@@ -244,8 +269,32 @@ public sealed partial class GalleryView : UserControl
         BuildJumpList();
         Busy.IsActive = false;
 
-        if (anchor is { } id && items.FindIndex(i => i.Id == id) is var index and >= 0)
-            Grid.ScrollIntoView(items[index], ScrollIntoViewAlignment.Leading);
+        if (keepPosition && _restore is null && _reveal is null)
+        {
+            if (spot is { } s)
+            {
+                // Sorted otherwise now (best first on or off): from the top, unless the photo was selected (then it stays
+                // in view) or this sort was left for the other: then back where it was.
+                var sameSort = sort == sortBefore;
+                var anchor = s;
+                var keep = sameSort || s.Selected;
+                if (!sameSort && !s.Selected && sortBefore is { } left)
+                {
+                    if (_leftSort is { } earlier && earlier.Sort == sort)
+                    {
+                        anchor = earlier.Spot;
+                        keep = true;
+                    }
+                    _leftSort = (left, s);
+                }
+                var index = keep ? KeepInView.Find(items, anchor.Item, sort, sameSort ? before : null) : -1;
+                _standIn = anchor.Selected && index >= 0 && items[index].Id != anchor.Item.Id ? (items[index].Id, anchor.Item) : null;
+                if (index >= 0) ShowAt(items[index], anchor.Top, version);
+                else _scroller?.ChangeView(null, 0, null, disableAnimation: true);
+            }
+            else if (items.FirstOrDefault(i => _chosen.Contains(i.Id)) is { } chosen)
+                ShowAt(chosen, null, version); // nothing was shown before (no matches): the chosen photo, in the middle
+        }
         if (_restore is not null)
             DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ApplyRestore); // after layout
         if (_reveal is { } reveal)
@@ -445,9 +494,7 @@ public sealed partial class GalleryView : UserControl
     {
         if (!e.KeyModifiers.HasFlag(Windows.System.VirtualKeyModifiers.Control)) return;
         var delta = e.GetCurrentPoint(Grid).Properties.MouseWheelDelta;
-        var anchor = FirstVisibleItem();
         SizeSlider.Value = Math.Clamp(SizeSlider.Value + Math.Sign(delta) * SizeSlider.StepFrequency, SizeSlider.Minimum, SizeSlider.Maximum);
-        if (anchor is not null) Grid.ScrollIntoView(anchor, ScrollIntoViewAlignment.Leading);
         e.Handled = true;
     }
 
@@ -455,7 +502,20 @@ public sealed partial class GalleryView : UserControl
     {
         if (!_initialized) return; // the slider reports its minimum while XAML initializes
         S.Settings.TileSize = e.NewValue;
+        if (!_loaded)
+        {
+            ApplyTileSize();
+            return;
+        }
+        // The photo in view (a selected one, else the one in the middle) keeps its middle where it was on screen.
+        Grid.UpdateLayout(); // where the tiles are now: the slider moves faster than layout
+        var spot = CurrentSpot();
         ApplyTileSize();
+        if (spot is { } s)
+        {
+            Grid.UpdateLayout();
+            ShowAt(s.Item, s.Top - (e.NewValue - e.OldValue) / 2, _loadVersion);
+        }
     }
 
     private void ApplyTileSize()
@@ -589,6 +649,97 @@ public sealed partial class GalleryView : UserControl
             Grid.ScrollIntoView(top, ScrollIntoViewAlignment.Leading);
         if (restore.OpenId is { } open && byId.TryGetValue(open, out var viewed))
             Open(viewed);
+    }
+
+    // ---------- Keeping the photo in view when filters change ----------
+
+    /// <summary>What the user selected, kept while filters hide some of it, so it's selected again when they show it.</summary>
+    private readonly HashSet<long> _chosen = [];
+
+    /// <summary>The photo shown where a selected photo was, until the filters show that one again (see <see cref="CurrentSpot"/>).</summary>
+    private (long ShownId, MediaSummary For)? _standIn;
+
+    private KeepInView.Sort? _shownSort;
+
+    /// <summary>Where the list was in the sort last left for another (best first on), to come back to (best first off).</summary>
+    private (KeepInView.Sort Sort, (MediaSummary Item, double Top, bool Selected) Spot)? _leftSort;
+
+    /// <summary>Loading: the grid's own selection changes (new items, selected again) aren't the user's choice.</summary>
+    private bool _reloading;
+
+    /// <summary>
+    /// A photo in view and how far its tile's top is from the top of the view: a selected one (the one nearest the middle),
+    /// else the one standing in for a selected photo the filters hide (as that photo), else the one nearest the middle.
+    /// </summary>
+    private (MediaSummary Item, double Top, bool Selected)? CurrentSpot()
+    {
+        if (_scroller is not { ViewportHeight: > 0 } scroller || Grid.ItemsPanelRoot is not { } panel) return null;
+        (MediaSummary Item, double Top, bool Selected)? middle = null, selected = null, standIn = null;
+        double middleGap = double.MaxValue, selectedGap = double.MaxValue;
+        foreach (var child in panel.Children)
+        {
+            if (child is not GridViewItem { ActualHeight: > 0 } tile || Grid.ItemFromContainer(tile) is not MediaSummary item) continue;
+            var at = tile.TransformToVisual(scroller).TransformPoint(new Windows.Foundation.Point(0, 0));
+            if (at.Y + tile.ActualHeight <= 0 || at.Y >= scroller.ViewportHeight) continue; // kept ready out of view
+            var dx = at.X + tile.ActualWidth / 2 - scroller.ViewportWidth / 2;
+            var dy = at.Y + tile.ActualHeight / 2 - scroller.ViewportHeight / 2;
+            var gap = dx * dx + dy * dy;
+            if (gap < middleGap)
+            {
+                middleGap = gap;
+                middle = (item, at.Y, false);
+            }
+            if (tile.IsSelected && gap < selectedGap)
+            {
+                selectedGap = gap;
+                selected = (item, at.Y, true);
+            }
+            if (_standIn is { } s && s.ShownId == item.Id) standIn = (s.For, at.Y, true);
+        }
+        return selected ?? standIn ?? middle;
+    }
+
+    /// <summary>
+    /// Scrolls the item's tile to this far from the top of the view (null: the middle): at once if it's laid out, else
+    /// after scrolling to it.
+    /// </summary>
+    private void ShowAt(MediaSummary item, double? top, int version)
+    {
+        if (PlaceAt(item, top)) return;
+        Grid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            if (version != _loadVersion) return;
+            Grid.UpdateLayout();
+            PlaceAt(item, top);
+        });
+    }
+
+    private bool PlaceAt(MediaSummary item, double? top)
+    {
+        if (_scroller is not { } scroller || Grid.ContainerFromItem(item) is not GridViewItem { ActualHeight: > 0 } tile) return false;
+        var now = tile.TransformToVisual(scroller).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
+        var wanted = top ?? (scroller.ViewportHeight - tile.ActualHeight) / 2;
+        scroller.ChangeView(null, scroller.VerticalOffset + now - wanted, null, disableAnimation: true);
+        return true;
+    }
+
+    /// <summary>Selects the chosen items the new list has, in runs (so thousands come back at once).</summary>
+    private void SelectAgain(List<MediaSummary> items)
+    {
+        if (_chosen.Count == 0) return;
+        var start = -1;
+        for (var i = 0; i <= items.Count; i++)
+        {
+            var chosen = i < items.Count && _chosen.Contains(items[i].Id);
+            if (chosen && start < 0) start = i;
+            else if (!chosen && start >= 0)
+            {
+                Grid.SelectRange(new Microsoft.UI.Xaml.Data.ItemIndexRange(start, (uint)(i - start)));
+                start = -1;
+            }
+        }
+        _lastSelection.AddRange(Grid.SelectedItems.OfType<MediaSummary>());
     }
 
     /// <summary>
@@ -850,8 +1001,7 @@ public sealed partial class GalleryView : UserControl
         if (gone.Count == 0) return;
         var last = _items.FindLastIndex(i => gone.Contains(i.Id));
         var next = _items.Skip(last + 1).FirstOrDefault(i => !gone.Contains(i.Id)) ?? _items.Take(last).LastOrDefault(i => !gone.Contains(i.Id));
-        var top = FirstVisibleItem();
-        await ReloadAsync(keepPosition: true, anchorId: top is not null && !gone.Contains(top.Id) ? top.Id : next?.Id);
+        await ReloadAsync(keepPosition: true); // a neighbour where the deleted photo was
         if (next is not null && _items.FirstOrDefault(i => i.Id == next.Id) is { } again)
         {
             Grid.SelectedItems.Clear();
@@ -960,12 +1110,12 @@ public sealed partial class GalleryView : UserControl
         PeopleChanged();
     }
 
-    private void PeopleChanged()
+    private void PeopleChanged(bool keepInView = true)
     {
         var names = _allPeople?.Where(p => _people.Contains(p.Row.Id)).Select(p => p.Name).ToList()
                     ?? _people.Select(id => S.People.Get(id)?.DisplayName).OfType<string>().ToList();
         PeopleText.Text = names.Count switch { 0 => "Anyone", 1 => names[0], _ => $"{names[0]} + {names.Count - 1}" };
-        if (_loaded) _ = ReloadAsync();
+        if (_loaded) _ = ReloadAsync(keepInView);
     }
 
     // ---------- Filters and selection ----------
@@ -974,7 +1124,7 @@ public sealed partial class GalleryView : UserControl
 
     private void OnFilterChanged(object sender, RoutedEventArgs e)
     {
-        if (_loaded && !_settingScreenshots) _ = ReloadAsync();
+        if (_loaded && !_settingScreenshots) _ = ReloadAsync(keepPosition: true);
     }
 
     /// <summary>The tile's selection overlay (accent border, tint and check) — stronger than the default highlight.</summary>
@@ -1000,12 +1150,18 @@ public sealed partial class GalleryView : UserControl
     {
         UpdateSelectedVisuals(e.AddedItems, selected: true);
         UpdateSelectedVisuals(e.RemovedItems, selected: false);
-        if (!_restoringSelection)
+        if (!_reloading)
         {
-            _previousSelection.Clear();
-            _previousSelection.AddRange(_lastSelection);
-            _lastSelection.Clear();
-            _lastSelection.AddRange(Grid.SelectedItems.OfType<MediaSummary>());
+            if (!_restoringSelection)
+            {
+                _previousSelection.Clear();
+                _previousSelection.AddRange(_lastSelection);
+                _lastSelection.Clear();
+                _lastSelection.AddRange(Grid.SelectedItems.OfType<MediaSummary>());
+            }
+            _chosen.Clear();
+            _chosen.UnionWith(SelectedIds());
+            _standIn = null;
         }
         var count = Grid.SelectedItems.Count;
         var multi = count > 1;

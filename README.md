@@ -24,6 +24,11 @@ works out live in its own database.
 - **Filters** on every gallery: photos or videos, minimum rating, **quality** (good / great / best photos), **one per
   moment**, Live Photos only, utility shots (none / with / only), and **people** (photos with everyone you pick, chosen
   from face avatars). **Best first** puts the best-looking photos first instead of by date (in an album too).
+  - Changing a filter (or a search's sort, or the tile size) **keeps your place**: the selected photo stays selected,
+    where it was on screen, so e.g. going from *Best photos* to *Good photos* shows more around it. Without a selection
+    the photo in the middle stays put. When a filter hides that photo, the nearest one in time (in its moment, if it
+    has one) takes its spot, and turning the filter off again brings the photo back there. Best first starts at the top
+    unless a photo is selected; turning it off goes back to where you were.
 - **Quality: find the best photos fast**, say to pick a year's best for a family calendar: the timeline with *Best
   photos*, perhaps with the family in the people filter, then scroll to the year. Each photo is judged on this PC for how
   good it looks by LAION's aesthetic predictor, trained on people's 1–10 ratings of photos, from the same CLIP
