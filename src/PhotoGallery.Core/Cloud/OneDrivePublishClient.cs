@@ -198,6 +198,30 @@ public sealed partial class OneDrivePublishClient(IOneDriveWebToken token, HttpM
         return children;
     }
 
+    /// <summary>
+    /// The album's address on OneDrive's website (where it's shared from), "" if OneDrive gives none or one that isn't
+    /// OneDrive's, or null if the album is gone.
+    /// </summary>
+    public async Task<string?> GetAlbumWebUrlAsync(string driveId, string albumId, CancellationToken ct = default)
+    {
+        try
+        {
+            using var json = await _api.GetJsonAsync($"{AlbumUrl(driveId, albumId)}?$select=id,webUrl", ct);
+            return OneDriveWebApi.Str(json.RootElement, "webUrl") is { } url && IsOneDriveWebsite(url) ? url : "";
+        }
+        catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>An https address on OneDrive's website (or its short links): the only kind opened in the browser from what OneDrive returns.</summary>
+    public static bool IsOneDriveWebsite(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Scheme == Uri.UriSchemeHttps && uri.UserInfo.Length == 0 &&
+        (uri.Host is "onedrive.live.com" or "1drv.ms" or "onedrive.com" ||
+         uri.Host.EndsWith(".onedrive.live.com", StringComparison.Ordinal) || uri.Host.EndsWith(".onedrive.com", StringComparison.Ordinal) ||
+         uri.Host.EndsWith(".microsoftpersonalcontent.com", StringComparison.Ordinal));
+
     private static string AlbumUrl(string driveId, string albumId) => $"{ApiRoot}/drives/{Id(driveId)}/albums/{Id(albumId)}";
 
     private static string ManageItemsUrl(string driveId, string albumId) =>

@@ -428,6 +428,11 @@ public sealed class GalleryDatabase
         ALTER TABLE Media ADD COLUMN MomentId INTEGER;
         CREATE INDEX IX_Media_Moment ON Media(MomentId) WHERE MomentId IS NOT NULL;
         """,
+        // v26: albums put in OneDrive one at a time, to share them (an album's Share), even with Settings › Publish to
+        // OneDrive › Albums off. No foreign key: an album deleted here stays listed until OneDrive's is taken back.
+        """
+        CREATE TABLE AlbumsToPublish (AlbumId INTEGER PRIMARY KEY);
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

@@ -369,6 +369,7 @@ public sealed partial class SettingsPage : Page
         if (status.Captions > 0) done.Add($"{status.Captions:N0} {(status.Captions == 1 ? "video has" : "videos have")} captions");
         if (status.TaggedItems > 0) done.Add($"{status.TaggedItems:N0} {(status.TaggedItems == 1 ? "photo has" : "photos have")} tags from here");
         if (status.Albums > 0) done.Add($"{status.Albums:N0} {(status.Albums == 1 ? "album" : "albums")}");
+        var publishes = options.Any || status.AlbumsChosen > 0; // shared albums go with every part off
         if (status.Favorites > 0) done.Add($"{status.Favorites:N0} {(status.Favorites == 1 ? "favorite" : "favorites")}");
         if (done.Count > 0) lines.Add($"In OneDrive from here: {string.Join(", ", done)}.");
         if (options.Captions && status.CaptionsToGo > 0)
@@ -378,7 +379,7 @@ public sealed partial class SettingsPage : Page
             lines.Add($"{status.CaptionsToGo:N0} {(status.CaptionsToGo == 1 ? "video's captions" : "videos' captions")} to go" +
                       (hours >= 1 ? $" (about {hours:0} {(hours < 1.5 ? "hour" : "hours")})." : "."));
         }
-        if (options.Any)
+        if (publishes)
         {
             if (!services.OwnsBackgroundWork) lines.Add("The other open copy of Photo Gallery publishes.");
             else if (!services.WebSession.IsConnected) lines.Add("Waiting for OneDrive: connect it above, under Live Photos and people.");
@@ -388,7 +389,7 @@ public sealed partial class SettingsPage : Page
             lines.Add($"OneDrive turned down {status.Refused:N0}{(status.LastRefusal is { } why ? $" (most recently: {why})" : "")}.");
         PublishStatusText.Text = string.Join("\n", lines);
         PublishStatusText.Visibility = lines.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
-        PublishNowButton.IsEnabled = options.Any && publishing.IsStarted;
+        PublishNowButton.IsEnabled = publishes && publishing.IsStarted;
         PublishRetryButton.Visibility = status.Refused > 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 

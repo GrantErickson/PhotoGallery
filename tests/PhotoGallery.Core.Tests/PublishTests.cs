@@ -397,6 +397,134 @@ public sealed partial class PublishTests : IDisposable
         Assert.Equal(["a.jpg", "b.jpg"], _oneDrive.Albums.Values.Single().Children.Select(k => k.Name));
     }
 
+    // ---------- Sharing one album ----------
+
+    private static readonly PublishOptions Nothing = new(Captions: false, Tags: false, Albums: false, FavoritesMinStars: 0);
+
+    [Fact]
+    public async Task An_album_shared_on_its_own_goes_to_OneDrive_with_albums_off_follows_its_changes_and_goes_when_deleted()
+    {
+        var a = Add("a.jpg");
+        var b = Add("b.jpg");
+        var shared = _collections.CreateAlbum("Shared");
+        _collections.AddToAlbum(shared, [a]);
+        _collections.AddToAlbum(_collections.CreateAlbum("Not shared"), [b]);
+
+        await Publisher().RunAsync(Nothing, Ct);
+        Assert.Empty(_oneDrive.Albums);
+
+        _published.ChooseAlbum(shared);
+        await Publisher().RunAsync(Nothing, Ct);
+        var made = Assert.Single(_oneDrive.Albums).Value;
+        Assert.Equal("Shared", made.Name);
+        Assert.Equal(["a.jpg"], made.Children.Select(k => k.Name));
+
+        _collections.AddToAlbum(shared, [b]);
+        await Publisher().RunAsync(Nothing, Ct);
+        Assert.Equal(["a.jpg", "b.jpg"], made.Children.Select(k => k.Name));
+
+        _collections.DeleteAlbum(shared);
+        await Publisher().RunAsync(Nothing, Ct);
+        Assert.Empty(_oneDrive.Albums);
+        Assert.False(_published.HasChosenAlbums());
+    }
+
+    [Fact]
+    public async Task With_albums_off_one_published_before_is_left_alone_even_when_deleted_here()
+    {
+        var a = Add("a.jpg");
+        var before = _collections.CreateAlbum("Before");
+        _collections.AddToAlbum(before, [a]);
+        await Publisher().RunAsync(Everything, Ct);
+
+        var shared = _collections.CreateAlbum("Shared");
+        _collections.AddToAlbum(shared, [a]);
+        _published.ChooseAlbum(shared);
+        _collections.DeleteAlbum(before);
+        await Publisher().RunAsync(Nothing, Ct);
+
+        Assert.Equal(["Before", "Shared"], _oneDrive.Albums.Values.Select(x => x.Name).Order());
+    }
+
+    [Fact]
+    public async Task A_new_album_never_takes_the_id_of_one_deleted_here_that_OneDrive_still_has()
+    {
+        var a = Add("a.jpg");
+        var b = Add("b.jpg");
+        var family = _collections.CreateAlbum("Family");
+        _collections.AddToAlbum(family, [a]);
+        _published.ChooseAlbum(family);
+        await Publisher().RunAsync(Nothing, Ct);
+        var familyInOneDrive = Assert.Single(_oneDrive.Albums).Key;
+
+        // Deleted, and a new one made before the next pass: SQLite alone would give it the same id, and it would
+        // take over the family's album in OneDrive.
+        _collections.DeleteAlbum(family);
+        var work = _collections.CreateAlbum("Work");
+        Assert.NotEqual(family, work);
+        _collections.AddToAlbum(work, [b]);
+        _published.ChooseAlbum(work);
+        await Publisher().RunAsync(Nothing, Ct);
+
+        var (id, made) = Assert.Single(_oneDrive.Albums);
+        Assert.NotEqual(familyInOneDrive, id);
+        Assert.Equal("Work", made.Name);
+        Assert.Equal(["b.jpg"], made.Children.Select(k => k.Name));
+    }
+
+    [Fact]
+    public async Task Sharing_an_album_OneDrive_deleted_puts_it_back()
+    {
+        var a = Add("a.jpg");
+        var album = _collections.CreateAlbum("Trip");
+        _collections.AddToAlbum(album, [a]);
+        _published.ChooseAlbum(album);
+        await Publisher().RunAsync(Nothing, Ct);
+        _oneDrive.Albums.Clear(); // deleted on OneDrive's website
+        _collections.AddToAlbum(album, [Add("b.jpg")]);
+        Assert.Equal(1, (await Publisher().RunAsync(Nothing, Ct)).Refused);
+        Assert.Contains("deleted in OneDrive", _published.GetAlbumRefusal(album));
+
+        _published.ChooseAlbum(album); // Share again
+        Assert.Null(_published.GetAlbumRefusal(album));
+        await Publisher().RunAsync(Nothing, Ct);
+        Assert.Equal(["a.jpg", "b.jpg"], _oneDrive.Albums.Values.Single().Children.Select(k => k.Name));
+    }
+
+    [Fact]
+    public async Task A_shared_albums_address_is_only_ever_OneDrives_own()
+    {
+        var album = _collections.CreateAlbum("Trip");
+        _collections.AddToAlbum(album, [Add("a.jpg")]);
+        _published.ChooseAlbum(album);
+        var publisher = Publisher();
+        await publisher.RunAsync(Nothing, Ct);
+        var published = _published.GetPublishedAlbum(album)!;
+        Assert.Equal((1, 1), _published.GetAlbumCoverage(album));
+
+        Assert.Equal($"https://onedrive.live.com/?id={published.OneDriveAlbumId}", await publisher.GetAlbumWebUrlAsync(published, Ct));
+        _oneDrive.WebUrl = _ => "https://example.com/onedrive.live.com";
+        Assert.Equal("", await publisher.GetAlbumWebUrlAsync(published, Ct));
+        _oneDrive.WebUrl = _ => null;
+        Assert.Equal("", await publisher.GetAlbumWebUrlAsync(published, Ct));
+        _oneDrive.Albums.Clear();
+        Assert.Null(await publisher.GetAlbumWebUrlAsync(published, Ct));
+    }
+
+    [Theory]
+    [InlineData("https://onedrive.live.com/?id=D!s123&cid=D", true)]
+    [InlineData("https://1drv.ms/a/s!AbC", true)]
+    [InlineData("https://photos.onedrive.com/album/D!s123", true)]
+    [InlineData("https://my.microsoftpersonalcontent.com/personal/d/x", true)]
+    [InlineData("http://onedrive.live.com/", false)]
+    [InlineData("https://onedrive.live.com.example.com/", false)]
+    [InlineData("https://notonedrive.com/", false)]
+    [InlineData("https://someone@onedrive.live.com/", false)]
+    [InlineData("file:///C:/Windows/notepad.exe", false)]
+    [InlineData("ms-settings:privacy", false)]
+    public void Only_OneDrives_website_is_opened_from_what_OneDrive_returns(string url, bool opened) =>
+        Assert.Equal(opened, OneDrivePublishClient.IsOneDriveWebsite(url));
+
     // ---------- The client ----------
 
     [Fact]
@@ -430,6 +558,8 @@ public sealed partial class PublishTests : IDisposable
         public Dictionary<string, Album> Albums { get; } = [];
         public List<Request> Requests { get; } = [];
         public Func<HttpRequestMessage, HttpStatusCode?>? Refuse { get; set; }
+        /// <summary>The webUrl an album has (null: none given).</summary>
+        public Func<string, string?> WebUrl { get; set; } = id => $"https://onedrive.live.com/?id={id}";
         private int _next;
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
@@ -496,6 +626,10 @@ public sealed partial class PublishTests : IDisposable
                         patched.Cover = (string)cover!;
                     }
                     return Json(HttpStatusCode.OK, "{}");
+                case "GET" when (m = AlbumPath().Match(path)).Success:
+                    return Albums.ContainsKey(m.Groups[1].Value)
+                        ? Json(HttpStatusCode.OK, JsonSerializer.Serialize(new { id = m.Groups[1].Value, webUrl = WebUrl(m.Groups[1].Value) }))
+                        : Json(HttpStatusCode.NotFound, "{}");
                 case "DELETE" when (m = AlbumPath().Match(path)).Success:
                     return Albums.Remove(m.Groups[1].Value) ? new HttpResponseMessage(HttpStatusCode.NoContent) : Json(HttpStatusCode.NotFound, "{}");
                 case "GET" when (m = ChildrenPath().Match(path)).Success:

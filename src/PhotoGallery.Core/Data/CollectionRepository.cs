@@ -40,10 +40,20 @@ public sealed class CollectionRepository(GalleryDatabase database)
             """).AsList();
     }
 
+    /// <summary>
+    /// Makes an album. Its id is never one an album deleted here still has in OneDrive's publishing (SQLite would hand
+    /// out the highest id again), or the new album would take over that one in OneDrive, with whoever it's shared with.
+    /// </summary>
     public long CreateAlbum(string name)
     {
         using var db = database.Open();
-        return db.ExecuteScalar<long>("INSERT INTO Albums (Name, Created) VALUES (@name, unixepoch()) RETURNING Id", new { name = name.Trim() });
+        return db.ExecuteScalar<long>(
+            """
+            INSERT INTO Albums (Id, Name, Created) VALUES (
+                (SELECT coalesce(max(Id), 0) + 1 FROM (SELECT Id FROM Albums UNION ALL SELECT AlbumId FROM PublishedAlbums UNION ALL SELECT AlbumId FROM AlbumsToPublish)),
+                @name, unixepoch())
+            RETURNING Id
+            """, new { name = name.Trim() });
     }
 
     public void RenameAlbum(long albumId, string name)
@@ -52,10 +62,18 @@ public sealed class CollectionRepository(GalleryDatabase database)
         db.Execute("UPDATE Albums SET Name = @name WHERE Id = @albumId", new { albumId, name = name.Trim() });
     }
 
+    /// <summary>Deletes an album (its photos stay). One in OneDrive stays chosen for publishing until it's taken back from there.</summary>
     public void DeleteAlbum(long albumId)
     {
         using var db = database.Open();
-        db.Execute("DELETE FROM Albums WHERE Id = @albumId", new { albumId });
+        using var tx = db.BeginTransaction();
+        db.Execute("DELETE FROM Albums WHERE Id = @albumId", new { albumId }, tx);
+        db.Execute(
+            """
+            DELETE FROM AlbumsToPublish WHERE AlbumId = @albumId AND AlbumId NOT IN (SELECT AlbumId FROM PublishedAlbums);
+            DELETE FROM PublishRefusals WHERE Kind = 'album' AND Key = @albumId AND Key NOT IN (SELECT AlbumId FROM PublishedAlbums);
+            """, new { albumId }, tx);
+        tx.Commit();
     }
 
     /// <summary>Appends items to the end of the album, skipping ones already in it.</summary>

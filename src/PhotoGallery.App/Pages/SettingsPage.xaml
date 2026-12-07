@@ -87,7 +87,7 @@
                            Text="Puts what you add here into OneDrive itself, so it shows on OneDrive's website and in its app, and to whoever you share an album with there. It uses the OneDrive connection above, sends one change every couple of seconds, and only ever changes or takes back what it put there; turning a part off leaves what's already in OneDrive. OneDrive's search doesn't look at captions or tags, so searching them stays here." />
                 <ToggleSwitch x:Name="PublishCaptionsSwitch" Header="Captions on videos, made from their transcripts" Toggled="OnPublishToggled" />
                 <ToggleSwitch x:Name="PublishTagsSwitch" Header="Tags you add here" Toggled="OnPublishToggled" />
-                <ToggleSwitch x:Name="PublishAlbumsSwitch" Header="Albums (share them with family from OneDrive)" Toggled="OnPublishToggled" />
+                <ToggleSwitch x:Name="PublishAlbumsSwitch" Header="All albums (an album's Share puts just that one in OneDrive)" Toggled="OnPublishToggled" />
                 <ComboBox x:Name="PublishFavoritesChoice" Header="Your OneDrive favorites (only you see them)" MinWidth="240" SelectionChanged="OnPublishFavoritesChanged">
                     <x:String>None from here</x:String>
                     <x:String>Photos with 5 stars</x:String>

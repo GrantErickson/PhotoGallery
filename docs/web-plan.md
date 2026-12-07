@@ -32,6 +32,10 @@ Cloudflare. Step 1 is built (Settings › Publish to OneDrive); steps 2 and 3 ar
 ### What family see
 - **Sharing is done in OneDrive.** Share an album (view only) with each family member's Microsoft account, from
   OneDrive's website or app. They find it under Shared, and in their own OneDrive app.
+- **Share, on an album here** (built 2026-12-06), gets there in one step. It puts just that album in OneDrive, even
+  with Settings › Albums off, and opens it on OneDrive's website (the album's `webUrl`, only if it's OneDrive's own
+  address). Photo Gallery makes no sharing call itself. The album stays chosen (table `AlbumsToPublish`) and in step
+  from then on.
 - **What they see in it**:
   - the photos and videos;
   - the captions;

@@ -90,15 +90,25 @@ public sealed partial class AlbumsPage : Page
                 await LoadAsync();
             }
         };
+        var share = new MenuFlyoutItem { Text = "Share…", Icon = new SymbolIcon(Symbol.Share) };
+        share.Click += async (_, _) => await AlbumSharing.ShareAsync(XamlRoot, tile.Row.Id, tile.Row.Name);
         var delete = new MenuFlyoutItem { Text = "Delete album", Icon = new SymbolIcon(Symbol.Delete) };
         delete.Click += async (_, _) =>
         {
-            if (await Dialogs.ConfirmAsync(XamlRoot, $"Delete “{tile.Row.Name}”?", "The photos stay in your library; only the album is removed.", "Delete"))
+            var albumId = tile.Row.Id;
+            var s = App.Services;
+            var inOneDrive = await Task.Run(() => s.Published.GetPublishedAlbum(albumId) is not null && (s.Settings.PublishAlbums || s.Published.IsChosen(albumId)));
+            if (await Dialogs.ConfirmAsync(XamlRoot, $"Delete “{tile.Row.Name}”?",
+                    inOneDrive
+                        ? "The photos stay in your library; only the album is removed, here and in OneDrive, so whoever you shared it with there no longer has it."
+                        : "The photos stay in your library; only the album is removed.", "Delete"))
             {
-                App.Services.Collections.DeleteAlbum(tile.Row.Id);
+                s.Collections.DeleteAlbum(albumId);
+                s.Publishing.Nudge();
                 await LoadAsync();
             }
         };
+        menu.Items.Add(share);
         menu.Items.Add(rename);
         menu.Items.Add(delete);
         menu.ShowAt((FrameworkElement)sender, e.GetPosition((UIElement)sender));

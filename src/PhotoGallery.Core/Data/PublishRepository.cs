@@ -32,6 +32,8 @@ public sealed class AlbumWanted
     public long AlbumId { get; init; }
     public string Name { get; init; } = "";
     public long? CoverMediaId { get; init; }
+    /// <summary>Put in OneDrive on its own (an album's Share), so it goes even with Settings › Albums off.</summary>
+    public bool Chosen { get; init; }
 }
 
 /// <summary>A photo in an album here (wanted in OneDrive's), or one published to OneDrive's (with the album's own id for its copy).</summary>
@@ -47,7 +49,9 @@ public sealed class AlbumMemberRow
 
 public sealed record PublishedAlbum(long AlbumId, string OneDriveAlbumId, string Name, long? CoverMediaId);
 
-public sealed record PublishStatus(int Captions, int CaptionsToGo, int TaggedItems, int Favorites, int Albums, int Refused, string? LastRefusal);
+/// <param name="AlbumsChosen">Albums put in OneDrive on their own (Share), published yet or not.</param>
+public sealed record PublishStatus(int Captions, int CaptionsToGo, int TaggedItems, int Favorites, int Albums, int Refused, string? LastRefusal,
+    int AlbumsChosen = 0);
 
 /// <summary>
 /// What should be in OneDrive (from the library) and what was published there (Settings › Publish to OneDrive), so
@@ -184,10 +188,62 @@ public sealed class PublishRepository(GalleryDatabase database)
 
     // ---------- Albums ----------
 
+    /// <summary>Every album here, each marked if it was chosen to go to OneDrive on its own.</summary>
     public List<AlbumWanted> GetWantedAlbums()
     {
         using var db = database.Open();
-        return db.Query<AlbumWanted>("SELECT Id AS AlbumId, Name, CoverMediaId FROM Albums").AsList();
+        return db.Query<AlbumWanted>(
+            "SELECT a.Id AS AlbumId, a.Name, a.CoverMediaId, c.AlbumId IS NOT NULL AS Chosen FROM Albums a LEFT JOIN AlbumsToPublish c ON c.AlbumId = a.Id")
+            .AsList();
+    }
+
+    /// <summary>
+    /// Puts an album in OneDrive on its own (Share), with Settings › Albums on or off. Asked for, so an album OneDrive
+    /// turned down (deleted there) is tried again.
+    /// </summary>
+    public void ChooseAlbum(long albumId)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        db.Execute("INSERT OR IGNORE INTO AlbumsToPublish (AlbumId) VALUES (@albumId)", new { albumId }, tx);
+        db.Execute("DELETE FROM PublishRefusals WHERE Kind = 'album' AND Key = @albumId", new { albumId }, tx);
+        tx.Commit();
+    }
+
+    /// <summary>Albums chosen to go to OneDrive on their own, including ones deleted here whose OneDrive album is still to be taken back.</summary>
+    public HashSet<long> GetChosenAlbumIds()
+    {
+        using var db = database.Open();
+        return db.Query<long>("SELECT AlbumId FROM AlbumsToPublish").ToHashSet();
+    }
+
+    public bool HasChosenAlbums()
+    {
+        using var db = database.Open();
+        return db.ExecuteScalar<bool>("SELECT EXISTS (SELECT 1 FROM AlbumsToPublish)");
+    }
+
+    public bool IsChosen(long albumId)
+    {
+        using var db = database.Open();
+        return db.ExecuteScalar<bool>("SELECT EXISTS (SELECT 1 FROM AlbumsToPublish WHERE AlbumId = @albumId)", new { albumId });
+    }
+
+    public PublishedAlbum? GetPublishedAlbum(long albumId) => GetPublishedAlbums(albumId).FirstOrDefault();
+
+    /// <summary>How many photos an album has, and how many of them OneDrive has (only those can go in OneDrive's album).</summary>
+    public (int Photos, int InOneDrive) GetAlbumCoverage(long albumId)
+    {
+        using var db = database.Open();
+        return db.QuerySingle<(int, int)>(
+            "SELECT count(*), count(m.OneDriveItemId) FROM AlbumMedia am JOIN Media m ON m.Id = am.MediaId WHERE am.AlbumId = @albumId", new { albumId });
+    }
+
+    /// <summary>Why OneDrive turned the album down, if it did (it's left alone until tried again).</summary>
+    public string? GetAlbumRefusal(long albumId)
+    {
+        using var db = database.Open();
+        return db.ExecuteScalar<string?>("SELECT Error FROM PublishRefusals WHERE Kind = 'album' AND Key = @albumId", new { albumId });
     }
 
     /// <summary>Photos in albums here, in album order, that OneDrive has.</summary>
@@ -201,10 +257,13 @@ public sealed class PublishRepository(GalleryDatabase database)
             """).AsList();
     }
 
-    public List<PublishedAlbum> GetPublishedAlbums()
+    public List<PublishedAlbum> GetPublishedAlbums() => GetPublishedAlbums(null);
+
+    private List<PublishedAlbum> GetPublishedAlbums(long? albumId)
     {
         using var db = database.Open();
-        return db.Query<(long, string, string, long?)>("SELECT AlbumId, OneDriveAlbumId, Name, CoverMediaId FROM PublishedAlbums")
+        return db.Query<(long, string, string, long?)>(
+                "SELECT AlbumId, OneDriveAlbumId, Name, CoverMediaId FROM PublishedAlbums WHERE @albumId IS NULL OR AlbumId = @albumId", new { albumId })
             .Select(r => new PublishedAlbum(r.Item1, r.Item2, r.Item3, r.Item4)).ToList();
     }
 
@@ -222,13 +281,17 @@ public sealed class PublishRepository(GalleryDatabase database)
             album);
     }
 
-    /// <summary>Forgets an album's publishing (deleted in OneDrive, or taken back from it).</summary>
+    /// <summary>
+    /// Forgets an album's publishing (deleted in OneDrive, or taken back from it); also that it was chosen, once the
+    /// album is gone here too.
+    /// </summary>
     public void ForgetAlbum(long albumId)
     {
         using var db = database.Open();
         using var tx = db.BeginTransaction();
         db.Execute("DELETE FROM PublishedAlbumMedia WHERE AlbumId = @albumId", new { albumId }, tx);
         db.Execute("DELETE FROM PublishedAlbums WHERE AlbumId = @albumId", new { albumId }, tx);
+        db.Execute("DELETE FROM AlbumsToPublish WHERE AlbumId = @albumId AND NOT EXISTS (SELECT 1 FROM Albums WHERE Id = @albumId)", new { albumId }, tx);
         tx.Commit();
     }
 
@@ -286,13 +349,14 @@ public sealed class PublishRepository(GalleryDatabase database)
     public PublishStatus GetStatus()
     {
         using var db = database.Open();
-        var counts = db.QuerySingle<(int Captions, int Tagged, int Favorites, int Albums, int Refused)>(
+        var counts = db.QuerySingle<(int Captions, int Tagged, int Favorites, int Albums, int Refused, int Chosen)>(
             """
             SELECT (SELECT count(*) FROM PublishedCaptions WHERE TrackId <> ''), (SELECT count(DISTINCT MediaId) FROM PublishedTags),
-                   (SELECT count(*) FROM PublishedFavorites), (SELECT count(*) FROM PublishedAlbums), (SELECT count(*) FROM PublishRefusals)
+                   (SELECT count(*) FROM PublishedFavorites), (SELECT count(*) FROM PublishedAlbums), (SELECT count(*) FROM PublishRefusals),
+                   (SELECT count(*) FROM AlbumsToPublish)
             """);
         var toGo = db.ExecuteScalar<int>($"SELECT count(*) {CaptionsWanted}");
         var last = db.ExecuteScalar<string?>("SELECT Error FROM PublishRefusals ORDER BY Created DESC LIMIT 1");
-        return new PublishStatus(counts.Captions, toGo, counts.Tagged, counts.Favorites, counts.Albums, counts.Refused, last);
+        return new PublishStatus(counts.Captions, toGo, counts.Tagged, counts.Favorites, counts.Albums, counts.Refused, last, counts.Chosen);
     }
 }

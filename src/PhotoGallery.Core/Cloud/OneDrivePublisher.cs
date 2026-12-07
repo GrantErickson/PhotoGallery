@@ -37,14 +37,16 @@ public sealed class OneDrivePublisher(OneDrivePublishClient client, PublishRepos
     public async Task<PublishResult> RunAsync(PublishOptions options, CancellationToken ct = default)
     {
         (_budget, _sent, _refused) = (ChangesPerPass, 0, 0);
+        // Albums off: still the ones chosen to go on their own (an album's Share).
+        var albums = options.Albums || published.HasChosenAlbums();
         try
         {
             // An album holds copies, which take the captions and tags the photo has when it goes in, but not later ones:
             // so tags and the captions of videos in albums go first, then the albums, then the rest of the captions.
             if (options.Tags) await TagsAsync(ct);
             if (options.FavoritesMinStars > 0) await FavoritesAsync(options.FavoritesMinStars, ct);
-            if (options.Captions && options.Albums) await PublishCaptionsAsync(inAlbumsOnly: true, ct);
-            if (options.Albums) await AlbumsAsync(ct);
+            if (options.Captions && albums) await PublishCaptionsAsync(inAlbumsOnly: true, ct);
+            if (albums) await AlbumsAsync(all: options.Albums, ct);
             if (options.Captions) await CaptionsAsync(ct);
         }
         catch (PassFull)
@@ -98,6 +100,10 @@ public sealed class OneDrivePublisher(OneDrivePublishClient client, PublishRepos
         or HttpStatusCode.UnsupportedMediaType or HttpStatusCode.UnprocessableEntity;
 
     private async Task<string> DriveIdAsync(CancellationToken ct) => _driveId ??= await client.GetDriveIdAsync(ct);
+
+    /// <summary>The address of a published album on OneDrive's website (to share it there), "" if OneDrive gives none, or null if it's gone from OneDrive.</summary>
+    public async Task<string?> GetAlbumWebUrlAsync(PublishedAlbum album, CancellationToken ct = default) =>
+        await client.GetAlbumWebUrlAsync(await DriveIdAsync(ct), album.OneDriveAlbumId, ct);
 
     // ---------- Captions ----------
 
@@ -197,16 +203,23 @@ public sealed class OneDrivePublisher(OneDrivePublishClient client, PublishRepos
 
     // ---------- Albums ----------
 
-    private async Task AlbumsAsync(CancellationToken ct)
+    /// <summary>
+    /// Keeps OneDrive's albums in step: <paramref name="all"/> of them (Settings › Albums), or only the ones chosen to go
+    /// on their own, leaving any published before alone, as with a part turned off.
+    /// </summary>
+    private async Task AlbumsAsync(bool all, CancellationToken ct)
     {
         var refused = published.GetRefused(PublishRepository.AlbumKind);
-        var albums = published.GetWantedAlbums();
+        var here = published.GetWantedAlbums();
+        var chosen = all ? new HashSet<long>() : published.GetChosenAlbumIds();
+        var albums = all ? here : here.Where(a => a.Chosen).ToList();
         var wanted = published.GetWantedAlbumMembers().ToLookup(m => m.AlbumId);
         var done = published.GetPublishedAlbums().ToDictionary(a => a.AlbumId);
         var doneMembers = published.GetPublishedAlbumMembers().ToLookup(m => m.AlbumId);
 
         // Deleted here: OneDrive's goes too (the photos themselves stay).
-        foreach (var gone in done.Values.Where(p => albums.All(a => a.AlbumId != p.AlbumId) && !refused.Contains(p.AlbumId)).ToList())
+        foreach (var gone in done.Values.Where(p => here.All(a => a.AlbumId != p.AlbumId) && (all || chosen.Contains(p.AlbumId)) &&
+                                                    !refused.Contains(p.AlbumId)).ToList())
         {
             var drive = await DriveIdAsync(ct);
             await NextChangeAsync(ct);

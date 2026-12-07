@@ -64,7 +64,8 @@ works out live in its own database.
   record, and faces count against one. Mark or unmark one in the viewer's details, by right-clicking it (or a
   selection) › Utility shot in a gallery, or several at once from the selection bar.
 - **Folders**, **On this day** (this date in past years), **Favorites** (4★ and up), **Live Photos**, **Albums**
-  (drag to reorder), **Tags**, **People**, **Map**, **Duplicates**, **Blurry photos**.
+  (drag to reorder; **Share** one with family through OneDrive, see below), **Tags**, **People**, **Map**, **Duplicates**,
+  **Blurry photos**.
 
 ### Search
 - **One search box** in the title bar (Ctrl+E). Best matches come first. That means photos that *look like* what you
@@ -187,6 +188,11 @@ works out live in its own database.
   - **tags** you add here;
   - **albums** made here, as OneDrive albums, to share from OneDrive;
   - **favorites**: photos with at least the stars you choose.
+
+  **Share** on an album (its page, or right-click it in Albums) puts just that album in OneDrive, even with albums off
+  here, then opens it on OneDrive's website, where you choose who can see it. From then on it's kept in step like the
+  rest: what you change in it here goes to OneDrive's album, and deleting it here deletes it there (the delete says
+  so). Photos that aren't in OneDrive are left out.
 
   It sends only what changed, one change every couple of seconds, and only ever changes or takes back what it put
   there. Turning a part off leaves what's in OneDrive. An album holds its own copy of each photo, made with the

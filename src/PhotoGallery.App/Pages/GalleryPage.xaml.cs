@@ -102,6 +102,21 @@ public sealed partial class GalleryPage : Page
         else Gallery.BaseFilter = request.Filter;
         _personId = request.PersonId;
         NameButton.Visibility = request.PersonId is null ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+        ShareButton.Visibility = request.AlbumId is null ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+    }
+
+    private async void OnShareAlbum(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        if (_request?.AlbumId is not { } albumId) return;
+        ShareButton.IsEnabled = false;
+        try
+        {
+            await AlbumSharing.ShareAsync(XamlRoot, albumId, TitleText.Text);
+        }
+        finally
+        {
+            ShareButton.IsEnabled = true;
+        }
     }
 
     // ---------- Search results ----------
