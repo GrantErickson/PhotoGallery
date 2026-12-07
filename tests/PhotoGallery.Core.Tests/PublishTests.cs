@@ -641,7 +641,7 @@ public sealed partial class PublishTests : IDisposable
         }
 
         /// <summary>An album holds its own copy of each photo; a name already in it gets " 1" (it's a folder).</summary>
-        private void Copy(Album album, string itemId)
+        public void Copy(Album album, string itemId)
         {
             var (name, size) = Items[itemId];
             if (album.Children.Any(k => k.Name == name)) name = $"{Path.GetFileNameWithoutExtension(name)} 1{Path.GetExtension(name)}";

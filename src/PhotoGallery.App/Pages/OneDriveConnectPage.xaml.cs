@@ -21,8 +21,8 @@ public sealed partial class OneDriveConnectPage : Page
         try
         {
             Session.Attach(await WebViewHost.StartAsync(Browser));
-            Session.Connected += OnConnected;
-            if (Session.IsConnected) ShowConnected();
+            // Connected once the page's own requests are signed in: an expired sign-in isn't shown as connected.
+            Session.Captured += OnConnected;
             Browser.Source = new Uri(OneDriveWebSession.StartUrl);
         }
         catch (Exception ex)
@@ -35,7 +35,7 @@ public sealed partial class OneDriveConnectPage : Page
 
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
-        Session.Connected -= OnConnected;
+        Session.Captured -= OnConnected;
         if (Browser.CoreWebView2 is { } core) Session.Detach(core);
         Browser.Close();
     }
@@ -48,7 +48,7 @@ public sealed partial class OneDriveConnectPage : Page
         _done = true;
         StatusBar.Severity = InfoBarSeverity.Success;
         StatusBar.Title = "Connected";
-        StatusBar.Message = "Live Photos stored in OneDrive will now play in the gallery. People and their names are being read from OneDrive.";
+        StatusBar.Message = "Live Photos stored in OneDrive play in the gallery, people and their names are read from OneDrive, and albums you share go up.";
         DoneButton.Visibility = Visibility.Visible;
         App.Services.CloudSync.SyncIfStale();
     }

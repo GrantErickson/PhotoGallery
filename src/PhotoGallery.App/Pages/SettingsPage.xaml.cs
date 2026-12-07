@@ -312,7 +312,9 @@ public sealed partial class SettingsPage : Page
         SignOutButton.Visibility = oneDrive.IsSignedIn ? Visibility.Visible : Visibility.Collapsed;
 
         var web = App.Services.WebSession;
-        LiveStatusText.Text = web.IsConnected ? "Connected — Live Photos stored in OneDrive play in the gallery, and people come from OneDrive." : "Not connected.";
+        LiveStatusText.Text = web.NeedsSignIn
+            ? "OneDrive's sign-in here has expired: sign in again for Live Photos, people and publishing (sharing albums too)."
+            : web.IsConnected ? "Connected — Live Photos stored in OneDrive play in the gallery, and people come from OneDrive." : "Not connected.";
         ConnectWebButton.Content = web.IsConnected ? "Sign in again" : "Connect OneDrive";
         DisconnectWebButton.Visibility = web.IsConnected ? Visibility.Visible : Visibility.Collapsed;
         RefreshPeopleChanges();
@@ -383,6 +385,7 @@ public sealed partial class SettingsPage : Page
         {
             if (!services.OwnsBackgroundWork) lines.Add("The other open copy of Photo Gallery publishes.");
             else if (!services.WebSession.IsConnected) lines.Add("Waiting for OneDrive: connect it above, under Live Photos and people.");
+            else if (services.WebSession.NeedsSignIn) lines.Add("Waiting for you to sign in to OneDrive again, above under Live Photos and people.");
             else lines.Add(publishing.Problem ?? (publishing.IsWorking ? "Publishing…" : "Up to date; looks again every few minutes."));
         }
         if (status.Refused > 0)

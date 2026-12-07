@@ -193,6 +193,18 @@ works out live in its own database.
   here, then opens it on OneDrive's website, where you choose who can see it. From then on it's kept in step like the
   rest: what you change in it here goes to OneDrive's album, and deleting it here deletes it there (the delete says
   so). Photos that aren't in OneDrive are left out.
+  - The album's page and its tile in Albums say where it stands: *Going to OneDrive…*, *In OneDrive*, or what it's
+    waiting for (you to sign in to OneDrive again, another open copy, OneDrive itself), and the status bar says when
+    it's arrived. Once it's there, **Share in OneDrive** opens it in your browser.
+  - When OneDrive's sign-in here has expired, Share says so and takes you to sign in again; the album goes up by itself
+    straight after. Settings says so too.
+
+  **Albums made in OneDrive come here**, linked both ways, like an album you shared from here: photos put in or
+  taken out, a new name, or deleting it, made on either side, shows on the other. If both renamed it, OneDrive's name
+  wins. OneDrive's automatic albums (*Your weekend recap*, single days) stay in OneDrive. A photo in OneDrive's album
+  that isn't on this PC stays there, and the album says how many. Changes made in OneDrive come here within a few
+  minutes (straight away when you open Albums), through the OneDrive sign-in above, so that goes on even when the web
+  session needs signing in again.
 
   It sends only what changed, one change every couple of seconds, and only ever changes or takes back what it put
   there. Turning a part off leaves what's in OneDrive. An album holds its own copy of each photo, made with the

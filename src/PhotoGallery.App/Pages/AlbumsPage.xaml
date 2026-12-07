@@ -31,6 +31,8 @@
                         </Grid>
                         <TextBlock Text="{x:Bind Row.Name}" Style="{StaticResource BodyStrongTextBlockStyle}" TextTrimming="CharacterEllipsis" />
                         <TextBlock Text="{x:Bind CountText}" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                        <TextBlock Text="{x:Bind ShareText, Mode=OneWay}" Visibility="{x:Bind ShareVisibility, Mode=OneWay}" Style="{StaticResource CaptionTextBlockStyle}"
+                                   Foreground="{ThemeResource AccentTextFillColorPrimaryBrush}" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
                 </DataTemplate>
             </GridView.ItemTemplate>

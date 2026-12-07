@@ -49,6 +49,22 @@ public sealed class AlbumMemberRow
 
 public sealed record PublishedAlbum(long AlbumId, string OneDriveAlbumId, string Name, long? CoverMediaId);
 
+/// <summary>
+/// An album here linked with one in OneDrive. <see cref="Name"/> is the name both last had (the album's name here is
+/// <see cref="NameHere"/>); not <see cref="Here"/>: deleted here, with OneDrive's still to be taken back.
+/// </summary>
+public sealed record AlbumLink(long AlbumId, string OneDriveAlbumId, string Name, string NameHere, bool Here, bool Chosen);
+
+/// <summary>A photo here that might be the one an album copy in OneDrive was made from.</summary>
+public sealed class MediaCandidate
+{
+    public long Id { get; init; }
+    public string FileName { get; init; } = "";
+    public long FileSize { get; init; }
+    public string Path { get; init; } = "";
+    public string? OneDriveItemId { get; init; }
+}
+
 /// <param name="AlbumsChosen">Albums put in OneDrive on their own (Share), published yet or not.</param>
 public sealed record PublishStatus(int Captions, int CaptionsToGo, int TaggedItems, int Favorites, int Albums, int Refused, string? LastRefusal,
     int AlbumsChosen = 0);
@@ -322,6 +338,127 @@ public sealed class PublishRepository(GalleryDatabase database)
         foreach (var (mediaId, childId) in childIds)
             db.Execute("UPDATE PublishedAlbumMedia SET ChildId = @childId WHERE AlbumId = @albumId AND MediaId = @mediaId", new { albumId, mediaId, childId }, tx);
         tx.Commit();
+    }
+
+    // ---------- Albums linked with OneDrive (Cloud.OneDriveAlbumSync) ----------
+
+    public List<AlbumLink> GetAlbumLinks()
+    {
+        using var db = database.Open();
+        return db.Query<(long, string, string, string?, long)>(
+                """
+                SELECT p.AlbumId, p.OneDriveAlbumId, p.Name, a.Name, c.AlbumId IS NOT NULL FROM PublishedAlbums p
+                LEFT JOIN Albums a ON a.Id = p.AlbumId LEFT JOIN AlbumsToPublish c ON c.AlbumId = p.AlbumId
+                """)
+            .Select(r => new AlbumLink(r.Item1, r.Item2, r.Item3, r.Item4 ?? r.Item3, r.Item4 is not null, r.Item5 != 0)).ToList();
+    }
+
+    /// <summary>The photos OneDrive's album and this one last both had, with the album's own ids for their copies where known.</summary>
+    public List<AlbumMemberRow> GetPublishedAlbumMembers(long albumId)
+    {
+        using var db = database.Open();
+        return db.Query<AlbumMemberRow>("SELECT AlbumId, MediaId, ItemId, FileName, FileSize, ChildId FROM PublishedAlbumMedia WHERE AlbumId = @albumId",
+            new { albumId }).AsList();
+    }
+
+    public HashSet<long> GetAlbumMediaIds(long albumId)
+    {
+        using var db = database.Open();
+        return db.Query<long>("SELECT MediaId FROM AlbumMedia WHERE AlbumId = @albumId", new { albumId }).ToHashSet();
+    }
+
+    /// <summary>Photos and videos of exactly this size (to match an album copy in OneDrive by its name and size).</summary>
+    public List<MediaCandidate> GetMediaOfSize(long size)
+    {
+        using var db = database.Open();
+        return db.Query<MediaCandidate>("SELECT Id, FileName, FileSize, Path, OneDriveItemId FROM Media WHERE FileSize = @size", new { size }).AsList();
+    }
+
+    /// <summary>
+    /// Makes an album here for one made in OneDrive, linked with it and kept in step from then on (as if shared from
+    /// here). Null if it's linked already.
+    /// </summary>
+    public long? ImportAlbum(string oneDriveAlbumId, string name)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        if (db.ExecuteScalar<bool>("SELECT EXISTS (SELECT 1 FROM PublishedAlbums WHERE OneDriveAlbumId = @oneDriveAlbumId)", new { oneDriveAlbumId }, tx))
+            return null;
+        var albumId = db.ExecuteScalar<long>(CollectionRepository.InsertAlbum, new { name }, tx);
+        db.Execute("INSERT INTO PublishedAlbums (AlbumId, OneDriveAlbumId, Name, CoverMediaId) VALUES (@albumId, @oneDriveAlbumId, @name, NULL)",
+            new { albumId, oneDriveAlbumId, name }, tx);
+        db.Execute("INSERT OR IGNORE INTO AlbumsToPublish (AlbumId) VALUES (@albumId)", new { albumId }, tx);
+        tx.Commit();
+        return albumId;
+    }
+
+    /// <summary>
+    /// Makes what changed in a linked album in OneDrive here too, and records that both have it now: the album's own ids
+    /// for copies found, photos taken out, photos put in (at the end, with the copy each came as), and a new name.
+    /// Nothing if the album's been deleted here meanwhile.
+    /// </summary>
+    public void ApplyAlbumChangesFromOneDrive(long albumId, IReadOnlyDictionary<long, string> childIds, IReadOnlyCollection<long> removed,
+        IReadOnlyList<AlbumMemberRow> added, string? name)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        if (!db.ExecuteScalar<bool>("SELECT EXISTS (SELECT 1 FROM Albums WHERE Id = @albumId)", new { albumId }, tx)) return;
+        foreach (var (mediaId, childId) in childIds)
+            db.Execute("UPDATE PublishedAlbumMedia SET ChildId = @childId WHERE AlbumId = @albumId AND MediaId = @mediaId", new { albumId, mediaId, childId }, tx);
+        if (removed.Count > 0)
+            db.Execute(
+                """
+                DELETE FROM AlbumMedia WHERE AlbumId = @albumId AND MediaId IN @removed;
+                DELETE FROM PublishedAlbumMedia WHERE AlbumId = @albumId AND MediaId IN @removed;
+                """, new { albumId, removed }, tx);
+        var next = db.ExecuteScalar<long>("SELECT coalesce(max(SortOrder), 0) FROM AlbumMedia WHERE AlbumId = @albumId", new { albumId }, tx);
+        foreach (var m in added)
+        {
+            next += db.Execute("INSERT OR IGNORE INTO AlbumMedia (AlbumId, MediaId, SortOrder) VALUES (@albumId, @MediaId, @order)",
+                new { albumId, m.MediaId, order = next + 1 }, tx);
+            db.Execute(
+                """
+                INSERT OR REPLACE INTO PublishedAlbumMedia (AlbumId, MediaId, ItemId, FileName, FileSize, ChildId)
+                VALUES (@albumId, @MediaId, @ItemId, @FileName, @FileSize, @ChildId)
+                """, new { albumId, m.MediaId, m.ItemId, m.FileName, m.FileSize, m.ChildId }, tx);
+            db.Execute("UPDATE Media SET OneDriveItemId = @ItemId WHERE Id = @MediaId AND OneDriveItemId IS NULL", new { m.MediaId, m.ItemId }, tx);
+        }
+        if (name is not null)
+            db.Execute(
+                """
+                UPDATE Albums SET Name = @name WHERE Id = @albumId;
+                UPDATE PublishedAlbums SET Name = @name WHERE AlbumId = @albumId;
+                """, new { albumId, name }, tx);
+        tx.Commit();
+    }
+
+    /// <summary>A linked album deleted in OneDrive: deleted here too (its photos stay), with everything about its publishing.</summary>
+    public void DeleteAlbumDeletedInOneDrive(long albumId)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        db.Execute(
+            """
+            DELETE FROM Albums WHERE Id = @albumId;
+            DELETE FROM PublishedAlbumMedia WHERE AlbumId = @albumId;
+            DELETE FROM PublishedAlbums WHERE AlbumId = @albumId;
+            DELETE FROM AlbumsToPublish WHERE AlbumId = @albumId;
+            DELETE FROM PublishRefusals WHERE Kind = 'album' AND Key = @albumId;
+            """, new { albumId }, tx);
+        tx.Commit();
+    }
+
+    /// <summary>Each linked album's OneDrive id and what both last had (name and copies), to tell when publishing has changed it.</summary>
+    public Dictionary<long, (string OneDriveAlbumId, string Signature)> GetAlbumSignatures()
+    {
+        using var db = database.Open();
+        return db.Query<(long AlbumId, string OneDriveAlbumId, string Signature)>(
+                """
+                SELECT p.AlbumId, p.OneDriveAlbumId, p.Name || '|' || coalesce((SELECT group_concat(x, ',') FROM (
+                    SELECT MediaId || ':' || coalesce(ChildId, '') AS x FROM PublishedAlbumMedia WHERE AlbumId = p.AlbumId ORDER BY MediaId)), '')
+                FROM PublishedAlbums p
+                """)
+            .ToDictionary(r => r.AlbumId, r => (r.OneDriveAlbumId, r.Signature));
     }
 
     // ---------- Refusals and status ----------

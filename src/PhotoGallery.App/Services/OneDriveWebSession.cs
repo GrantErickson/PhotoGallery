@@ -29,9 +29,16 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
     /// <summary>Raised (on the UI thread) the first time a header is captured after connecting.</summary>
     public event Action? Connected;
 
-    private event Action? Captured;
+    /// <summary>Raised (on the UI thread) whenever a page's request shows the sign-in works: often, so handlers act once.</summary>
+    public event Action? Captured;
+
+    /// <summary>Raised (on the UI thread) when the sign-in works again after renewing it had failed.</summary>
+    public event Action? SignedInAgain;
 
     public bool IsConnected => services.Settings.OneDriveWebConnected;
+
+    /// <summary>Connected once, but renewing the sign-in in the background failed (its cookies expired): the user has to sign in again.</summary>
+    public bool NeedsSignIn => IsConnected && _renewFailedAt != default;
 
     public async Task<string?> GetAsync(bool forceRefresh, CancellationToken ct)
     {
@@ -80,6 +87,7 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
 
         _authorization = value;
         _capturedAt = DateTime.UtcNow;
+        var wasFailing = _renewFailedAt != default;
         _renewFailedAt = default;
         if (!services.Settings.OneDriveWebConnected)
         {
@@ -87,6 +95,11 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
             services.SaveSettings();
             Log.Info("OneDrive web session connected");
             Connected?.Invoke();
+        }
+        else if (wasFailing)
+        {
+            Log.Info("OneDrive web session signed in again");
+            SignedInAgain?.Invoke();
         }
         Captured?.Invoke();
     }

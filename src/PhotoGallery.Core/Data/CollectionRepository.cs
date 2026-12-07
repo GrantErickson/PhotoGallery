@@ -47,14 +47,17 @@ public sealed class CollectionRepository(GalleryDatabase database)
     public long CreateAlbum(string name)
     {
         using var db = database.Open();
-        return db.ExecuteScalar<long>(
-            """
-            INSERT INTO Albums (Id, Name, Created) VALUES (
-                (SELECT coalesce(max(Id), 0) + 1 FROM (SELECT Id FROM Albums UNION ALL SELECT AlbumId FROM PublishedAlbums UNION ALL SELECT AlbumId FROM AlbumsToPublish)),
-                @name, unixepoch())
-            RETURNING Id
-            """, new { name = name.Trim() });
+        return db.ExecuteScalar<long>(InsertAlbum, new { name = name.Trim() });
     }
+
+    /// <summary>Makes an album named @name and returns its id (see <see cref="CreateAlbum"/> for why the id is chosen so).</summary>
+    internal const string InsertAlbum =
+        """
+        INSERT INTO Albums (Id, Name, Created) VALUES (
+            (SELECT coalesce(max(Id), 0) + 1 FROM (SELECT Id FROM Albums UNION ALL SELECT AlbumId FROM PublishedAlbums UNION ALL SELECT AlbumId FROM AlbumsToPublish)),
+            @name, unixepoch())
+        RETURNING Id
+        """;
 
     public void RenameAlbum(long albumId, string name)
     {

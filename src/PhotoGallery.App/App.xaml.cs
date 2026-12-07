@@ -57,10 +57,38 @@ public partial class App : Application
             _services.Thumbnails.Dispose();
         };
         _window.Activate();
+        // An album shared (or published) has reached OneDrive: said wherever the user is by then.
+        var window = _window;
+        _services.Publishing.AlbumsArrived += names => window.DispatcherQueue.TryEnqueue(() => window.ShowStatus(names.Count == 1
+            ? $"“{names[0]}” is in OneDrive now. Its Share button opens it there, to choose who can see it."
+            : $"{names.Count:N0} albums are in OneDrive now."));
+        // Albums made or deleted in OneDrive: here too now.
+        _services.Publishing.AlbumsChangedInOneDrive += result =>
+        {
+            if (AlbumsFromOneDriveMessage(result) is { } message) window.DispatcherQueue.TryEnqueue(() => window.ShowStatus(message));
+        };
 
         Task signIn = _services.OneDrive.TrySignInSilentAsync();
         if (_services.BackgroundWork.TryTake()) _ = StartBackgroundWorkAsync(_services, signIn, settle: TimeSpan.FromMinutes(1));
         else _ = TakeOverBackgroundWorkAsync(_services, signIn);
+    }
+
+    /// <summary>What to say when albums came from OneDrive or were deleted there (null: only photos in them changed).</summary>
+    private static string? AlbumsFromOneDriveMessage(Core.Cloud.AlbumSyncResult result)
+    {
+        var came = result.Added.Count switch
+        {
+            0 => null,
+            1 => $"“{result.Added[0].Name}” came from OneDrive: it's in Albums now, linked, so what you change in it here or there shows in both.",
+            var n => $"{n:N0} albums came from OneDrive: they're in Albums now, linked, so what you change in them here or there shows in both.",
+        };
+        var went = result.Deleted.Count switch
+        {
+            0 => null,
+            1 => $"“{result.Deleted[0].Name}” was deleted in OneDrive, so it's gone here too (its photos stay).",
+            var n => $"{n:N0} albums were deleted in OneDrive, so they're gone here too (their photos stay).",
+        };
+        return came is null ? went : went is null ? came : $"{came} {went}";
     }
 
     private static async Task StartBackgroundWorkAsync(AppServices services, Task signIn, TimeSpan settle)

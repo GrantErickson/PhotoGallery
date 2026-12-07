@@ -124,7 +124,7 @@ public sealed class OneDriveClient
                 await Task.Delay(wait, ct);
                 continue;
             }
-            throw new HttpRequestException($"Graph {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(ct)}");
+            throw new HttpRequestException($"Graph {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(ct)}", null, response.StatusCode);
         }
     }
 

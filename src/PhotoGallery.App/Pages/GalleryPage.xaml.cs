@@ -103,7 +103,43 @@ public sealed partial class GalleryPage : Page
         _personId = request.PersonId;
         NameButton.Visibility = request.PersonId is null ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
         ShareButton.Visibility = request.AlbumId is null ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+        if (request.AlbumId is not null)
+        {
+            App.Services.Publishing.StateChanged += OnPublishingChanged;
+            App.Services.Publishing.AlbumsChangedInOneDrive += OnAlbumsChangedInOneDrive;
+            _ = RefreshShareAsync();
+        }
     }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        App.Services.Publishing.StateChanged -= OnPublishingChanged;
+        App.Services.Publishing.AlbumsChangedInOneDrive -= OnAlbumsChangedInOneDrive;
+        _shareTimer?.Stop();
+    }
+
+    /// <summary>
+    /// This album changed in OneDrive (photos put in or taken out, renamed): shown as it is now. Deleted there: it's gone
+    /// here too, so back to the albums (the status bar says why).
+    /// </summary>
+    private void OnAlbumsChangedInOneDrive(Core.Cloud.AlbumSyncResult result) => DispatcherQueue.TryEnqueue(async () =>
+    {
+        if (_request?.AlbumId is not { } albumId) return;
+        if (result.Deleted.Any(a => a.AlbumId == albumId))
+        {
+            App.MainWindow.Navigate(typeof(AlbumsPage), null);
+            return;
+        }
+        if (!result.Changed.Contains(albumId)) return;
+        var name = await Task.Run(() => App.Services.Collections.GetAlbums().FirstOrDefault(a => a.Id == albumId)?.Name);
+        if (_request?.AlbumId != albumId) return;
+        if (name is not null) TitleText.Text = name;
+        await Gallery.ReloadAsync(keepPosition: true);
+    });
+
+    // ---------- Sharing an album ----------
+
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _shareTimer;
 
     private async void OnShareAlbum(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
     {
@@ -116,7 +152,69 @@ public sealed partial class GalleryPage : Page
         finally
         {
             ShareButton.IsEnabled = true;
+            await RefreshShareAsync();
         }
+    }
+
+    private async void OnOpenInOneDrive(object sender, Microsoft.UI.Xaml.RoutedEventArgs e)
+    {
+        if (_request?.AlbumId is not { } albumId) return;
+        OpenInOneDriveLink.IsEnabled = false;
+        try
+        {
+            await AlbumSharing.OpenInOneDriveAsync(XamlRoot, albumId, TitleText.Text);
+        }
+        finally
+        {
+            OpenInOneDriveLink.IsEnabled = true;
+            await RefreshShareAsync();
+        }
+    }
+
+    private void OnPublishingChanged() => DispatcherQueue.TryEnqueue(() => _ = RefreshShareAsync());
+
+    /// <summary>Shows where the album stands on its way to OneDrive, looking again every couple of seconds while it's on its way.</summary>
+    private async Task RefreshShareAsync()
+    {
+        if (_request?.AlbumId is not { } albumId) return;
+        AlbumShareStatus status;
+        try
+        {
+            status = await Task.Run(() => AlbumSharing.StatusOf(albumId));
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException)
+        {
+            PhotoGallery.Core.Log.Error("Reading an album's sharing failed", ex);
+            return;
+        }
+        if (_request?.AlbumId != albumId) return;
+        var inOneDrive = status.State == ShareState.InOneDrive;
+        Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(ShareButton, inOneDrive
+            ? "Open this album on OneDrive's website, in your browser, to choose who can see it"
+            : "Put this album in OneDrive and open it there, to choose who can see it");
+        OpenInOneDriveLink.Visibility = inOneDrive ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        var busy = status.State is ShareState.Going or ShareState.OtherCopy;
+        SharePanel.Visibility = status.Text.Length > 0 ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        ShareRing.IsActive = busy;
+        ShareRing.Visibility = busy ? Microsoft.UI.Xaml.Visibility.Visible : Microsoft.UI.Xaml.Visibility.Collapsed;
+        ShareStateIcon.Visibility = busy ? Microsoft.UI.Xaml.Visibility.Collapsed : Microsoft.UI.Xaml.Visibility.Visible;
+        ShareStateIcon.Glyph = inOneDrive ? "" : ""; // check mark, or warning
+        ShareStateText.Text = status.Text;
+        Microsoft.UI.Xaml.Controls.ToolTipService.SetToolTip(ShareStateText, status.Detail ?? status.Text);
+
+        if (status.IsOnItsWay)
+        {
+            // Someone's waiting for it: publishing starts now rather than a minute after the app opened.
+            if (!App.Services.Publishing.IsStarted) App.Services.Publishing.PublishNow();
+            if (_shareTimer is null)
+            {
+                _shareTimer = DispatcherQueue.CreateTimer();
+                _shareTimer.Interval = TimeSpan.FromSeconds(2);
+                _shareTimer.Tick += (_, _) => _ = RefreshShareAsync();
+            }
+            _shareTimer.Start();
+        }
+        else _shareTimer?.Stop();
     }
 
     // ---------- Search results ----------

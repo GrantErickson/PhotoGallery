@@ -61,8 +61,9 @@ Cloudflare. Step 1 is built (Settings › Publish to OneDrive); steps 2 and 3 ar
 
 ### How it works
 - **One way, and only its own.** Photo Gallery remembers what it published (in the database), and only ever changes
-  or removes that. Captions, tags, albums and favorites made in OneDrive are left alone, and nothing comes back from
-  OneDrive into Photo Gallery (apart from what's read today: OneDrive's tags and people).
+  or removes that. Captions, tags and favorites made in OneDrive are left alone, and nothing comes back from OneDrive
+  into Photo Gallery (apart from what's read today: OneDrive's tags and people). Albums are the exception: linked
+  both ways (below).
 - **It sends what changed.** Every few minutes, and when a setting changes, it compares what should be in OneDrive
   with what it published, and sends the difference.
 - **Gently.** One change every two seconds or so. The first captions (about 6,700 videos) take about 5 hours, in the
@@ -72,9 +73,32 @@ Cloudflare. Step 1 is built (Settings › Publish to OneDrive); steps 2 and 3 ar
 - **Off until turned on**, in Settings › Publish to OneDrive, each part on its own.
 - **When OneDrive refuses something** (a language it doesn't take for captions, say), that item is set aside with the
   reason, and Settings offers to try again. When OneDrive can't be reached, everything waits.
-- **An album deleted in OneDrive** isn't made again. Settings says so, and offers to publish it again.
+- **An album deleted in OneDrive** isn't made again. Settings says so, and offers to publish it again. (When the
+  Graph sign-in is there, albums are linked both ways instead, and it's deleted here too: see below.)
 - **Only the copy of Photo Gallery doing the background work publishes**, so two copies open on the same data don't
   publish twice.
+
+### Albums linked both ways (built 2026-12-06)
+- **Albums made in OneDrive come here** (`OneDriveAlbumSync`), and from then on are like ones shared from here:
+  chosen (`AlbumsToPublish`), so what changes here goes to OneDrive. What changes in OneDrive comes here: photos put
+  in or taken out, the name (OneDrive's wins if both changed), and deleting it.
+- **Each side's changes only.** Both directions compare with what both last had (`PublishedAlbums`,
+  `PublishedAlbumMedia`, which now also gets the copy id of every photo that came from OneDrive), so neither echoes the
+  other's.
+- **Read through Graph** (Files.Read), never the web session: `GET /me/drive/bundles?$select=id,name,eTag,bundle,mediaAlbum`
+  (an album has `bundle.album`; Graph leaves `bundle` out unless `eTag` and `mediaAlbum` are asked for too), then
+  `GET /me/drive/items/{id}/children?$select=id,name,size`. Every request names its fields, so no download links come
+  back. An album whose eTag and count haven't changed isn't read again for an hour.
+- **Copies to photos by name and size**, as for publishing (OneDrive names a second copy "IMG_1 1.jpg"). Of several
+  matches, one the album doesn't have yet, one already in the album here, one OneDrive has an id for. A photo with no
+  OneDrive id yet is looked up by its path. One that isn't here stays in OneDrive's album and is counted.
+- **Left in OneDrive**: its automatic albums ("Your weekend recap (…)", "Sunday, June 4, 2017"), and bundles that
+  aren't albums ("Shared items …").
+- **Deleted only when really gone**: not in the full list, and 404 when asked for by its id.
+- **What OneDrive shows from before a change isn't taken as a change.** An album publishing just changed is left for
+  three minutes, and one it deleted isn't brought back for an hour.
+- Tried on 2026-12-06 against a copy of the real database: the two albums made in OneDrive came in with every photo
+  matched, the shared one's 25 copies were found, and publishing then had nothing to send.
 
 ### It's undocumented
 These are the calls OneDrive's own website makes, recorded while you made the same changes there, so Microsoft can
@@ -180,7 +204,6 @@ TestFlight.
   ($400–700), or a cloud server ($50–150 a month), neither worth it for a family.
 - **Descriptions.** OneDrive takes a description per photo (up to 1,024 characters, shown with the details), but
   Photo Gallery has no descriptions to send yet.
-- **Bringing OneDrive's albums into Photo Gallery** (they're made in OneDrive today).
 - **Family adding their own photos**: a shared OneDrive folder, later.
 
 ## Sources

@@ -30,6 +30,24 @@ public sealed class AlbumTile(AlbumRow row) : INotifyPropertyChanged
 
     public Visibility NoCover => _cover is null ? Visibility.Visible : Visibility.Collapsed;
 
+    private AlbumShareStatus? _share;
+
+    /// <summary>Where the album stands on its way to OneDrive (none: not shared).</summary>
+    public AlbumShareStatus? Share
+    {
+        get => _share;
+        set
+        {
+            if (_share == value) return;
+            _share = value;
+            OnPropertyChanged(nameof(ShareText));
+            OnPropertyChanged(nameof(ShareVisibility));
+        }
+    }
+
+    public string ShareText => _share?.Text ?? "";
+    public Visibility ShareVisibility => ShareText.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
     public event PropertyChangedEventHandler? PropertyChanged;
 
     private void OnPropertyChanged([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
@@ -42,14 +60,67 @@ public sealed partial class AlbumsPage : Page
         InitializeComponent();
     }
 
-    protected override void OnNavigatedTo(NavigationEventArgs e) => _ = LoadAsync();
+    private List<AlbumTile> _tiles = [];
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _shareTimer;
+
+    protected override void OnNavigatedTo(NavigationEventArgs e)
+    {
+        App.Services.Publishing.StateChanged += OnPublishingChanged;
+        App.Services.Publishing.AlbumsChangedInOneDrive += OnAlbumsChangedInOneDrive;
+        _ = LoadAsync();
+        // Albums made in OneDrive come here: looked for now, not at the next round (publishing waits a minute after the app opens).
+        App.Services.Publishing.PublishNow();
+    }
+
+    protected override void OnNavigatedFrom(NavigationEventArgs e)
+    {
+        App.Services.Publishing.StateChanged -= OnPublishingChanged;
+        App.Services.Publishing.AlbumsChangedInOneDrive -= OnAlbumsChangedInOneDrive;
+        _shareTimer?.Stop();
+    }
+
+    private void OnPublishingChanged() => DispatcherQueue.TryEnqueue(() => _ = RefreshSharingAsync());
+
+    private void OnAlbumsChangedInOneDrive(PhotoGallery.Core.Cloud.AlbumSyncResult result) => DispatcherQueue.TryEnqueue(() => _ = LoadAsync());
+
+    /// <summary>Says on each album where it stands in OneDrive, looking again every couple of seconds while one is on its way.</summary>
+    private async Task RefreshSharingAsync()
+    {
+        var tiles = _tiles;
+        Dictionary<long, AlbumShareStatus> statuses;
+        try
+        {
+            statuses = await Task.Run(() => tiles.ToDictionary(t => t.Row.Id, t => AlbumSharing.StatusOf(t.Row.Id)));
+        }
+        catch (Exception ex) when (ex is Microsoft.Data.Sqlite.SqliteException or IOException)
+        {
+            PhotoGallery.Core.Log.Error("Reading the albums' sharing failed", ex);
+            return;
+        }
+        foreach (var tile in tiles) tile.Share = statuses[tile.Row.Id];
+        if (statuses.Values.Any(s => s.IsOnItsWay))
+        {
+            // Someone's waiting for it: publishing starts now rather than a minute after the app opened.
+            if (!App.Services.Publishing.IsStarted) App.Services.Publishing.PublishNow();
+            if (_shareTimer is null)
+            {
+                _shareTimer = DispatcherQueue.CreateTimer();
+                _shareTimer.Interval = TimeSpan.FromSeconds(2);
+                _shareTimer.Tick += (_, _) => _ = RefreshSharingAsync();
+            }
+            _shareTimer.Start();
+        }
+        else _shareTimer?.Stop();
+    }
 
     private async Task LoadAsync()
     {
         var rows = await Task.Run(App.Services.Collections.GetAlbums);
         var tiles = rows.Select(r => new AlbumTile(r)).ToList();
+        _tiles = tiles;
         Albums.ItemsSource = tiles;
         EmptyText.Visibility = tiles.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+        await RefreshSharingAsync();
         foreach (var tile in tiles)
         {
             if (tile.Row.CoverMediaId is not { } coverId) continue;
@@ -91,7 +162,11 @@ public sealed partial class AlbumsPage : Page
             }
         };
         var share = new MenuFlyoutItem { Text = "Share…", Icon = new SymbolIcon(Symbol.Share) };
-        share.Click += async (_, _) => await AlbumSharing.ShareAsync(XamlRoot, tile.Row.Id, tile.Row.Name);
+        share.Click += async (_, _) =>
+        {
+            await AlbumSharing.ShareAsync(XamlRoot, tile.Row.Id, tile.Row.Name);
+            await RefreshSharingAsync();
+        };
         var delete = new MenuFlyoutItem { Text = "Delete album", Icon = new SymbolIcon(Symbol.Delete) };
         delete.Click += async (_, _) =>
         {

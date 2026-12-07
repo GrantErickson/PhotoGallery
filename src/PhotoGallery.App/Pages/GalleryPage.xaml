@@ -20,10 +20,19 @@
                     AutomationProperties.AutomationId="ShareAlbumButton" AutomationProperties.Name="Share"
                     ToolTipService.ToolTip="Put this album in OneDrive and open it there, to choose who can see it">
                 <StackPanel Orientation="Horizontal" Spacing="8">
-                    <FontIcon Glyph="&#xE72D;" FontSize="14" />
-                    <TextBlock Text="Share" />
+                    <FontIcon x:Name="ShareIcon" Glyph="&#xE72D;" FontSize="14" />
+                    <TextBlock x:Name="ShareButtonText" Text="Share" />
                 </StackPanel>
             </Button>
+            <StackPanel x:Name="SharePanel" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" Visibility="Collapsed">
+                <ProgressRing x:Name="ShareRing" Width="14" Height="14" IsActive="False" Visibility="Collapsed" />
+                <FontIcon x:Name="ShareStateIcon" FontSize="14" Visibility="Collapsed" />
+                <TextBlock x:Name="ShareStateText" MaxWidth="420" TextTrimming="CharacterEllipsis" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           AutomationProperties.AutomationId="ShareStateText" />
+                <HyperlinkButton x:Name="OpenInOneDriveLink" Content="Open in OneDrive" Visibility="Collapsed" Padding="4,2" Click="OnOpenInOneDrive"
+                                 AutomationProperties.AutomationId="OpenInOneDriveLink"
+                                 ToolTipService.ToolTip="Open this album on OneDrive's website, in your browser" />
+            </StackPanel>
         </StackPanel>
         <StackPanel x:Name="SearchBar" Grid.Row="1" Orientation="Horizontal" Spacing="8" Visibility="Collapsed">
             <ToggleButton x:Name="ExactToggle" Content="Exact words" Click="OnExactClick"

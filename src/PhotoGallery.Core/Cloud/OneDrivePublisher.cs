@@ -324,20 +324,31 @@ public sealed class OneDrivePublisher(OneDrivePublishClient client, PublishRepos
         var children = await client.GetAlbumChildrenAsync(drive, album.OneDriveAlbumId, ct)
                        ?? throw new HttpRequestException("The album is gone from OneDrive.", null, HttpStatusCode.NotFound);
         var free = children.Where(c => have.All(h => h.ChildId != c.Id)).ToList();
+        var found = MatchCopies(have, free);
+        if (found.Count > 0) published.SetChildIds(album.AlbumId, found);
+        return free.Count == 0;
+    }
+
+    /// <summary>
+    /// Gives the photos whose copy isn't known yet one of the <paramref name="free"/> copies, by name and size, then by
+    /// size and the name's start (taken copies leave the list). Returns photo → copy for those found.
+    /// </summary>
+    internal static Dictionary<long, string> MatchCopies(IEnumerable<AlbumMemberRow> photos, List<OneDriveAlbumChild> free)
+    {
         var found = new Dictionary<long, string>();
+        var unknown = photos.Where(h => h.ChildId is null).ToList();
         foreach (var pass in new Func<AlbumMemberRow, OneDriveAlbumChild, bool>[]
                  {
                      (h, c) => string.Equals(c.Name, h.FileName, StringComparison.OrdinalIgnoreCase) && (c.Size == h.FileSize || c.Size < 0),
                      (h, c) => c.Size == h.FileSize && c.Name.StartsWith(Path.GetFileNameWithoutExtension(h.FileName), StringComparison.OrdinalIgnoreCase),
                  })
-            foreach (var h in have.Where(h => h.ChildId is null))
+            foreach (var h in unknown.Where(h => h.ChildId is null))
                 if (free.FirstOrDefault(c => pass(h, c)) is { } child)
                 {
                     h.ChildId = child.Id;
                     found[h.MediaId] = child.Id;
                     free.Remove(child);
                 }
-        if (found.Count > 0) published.SetChildIds(album.AlbumId, found);
-        return free.Count == 0;
+        return found;
     }
 }
