@@ -353,4 +353,37 @@ public sealed class RepositoryTests : IDisposable
         Assert.Equal(KeepInView.Sort.BestLooking, KeepInView.SortOf(inAlbum with { Order = MediaOrder.BestLooking }));
         Assert.Equal(KeepInView.Sort.Own, KeepInView.SortOf(new MediaFilter { Order = MediaOrder.Blurriest }));
     }
+
+    [Fact]
+    public void The_photos_filters_hide_between_shown_ones_are_counted_with_similar_shots_grouped()
+    {
+        var day = new DateTime(2024, 6, 1, 12, 0, 0);
+        var ids = Enumerable.Range(0, 10).Select(i => Add($"p{i}.jpg", taken: day.AddMinutes(-i)).Id).ToList(); // newest first
+        // p2–p4 a burst, p6–p7 another; p1, p5 and p8 the best.
+        _media.SetMoments(new Dictionary<long, long> { [ids[2]] = ids[2], [ids[3]] = ids[2], [ids[4]] = ids[2], [ids[6]] = ids[6], [ids[7]] = ids[6] });
+        _media.SetQuality([(ids[1], 6.0), (ids[5], 6.0), (ids[8], 6.0), (ids[2], 4.0), (ids[6], 5.0)]);
+        var wider = _media.QueryKeys(MediaFilter.Timeline);
+        Assert.Equal(_media.Query(MediaFilter.Timeline).Select(i => i.Id), wider.Select(k => k.Id));
+        Assert.Equal(ids[2], wider.Single(k => k.Id == ids[4]).MomentId);
+
+        var shown = _media.Query(new MediaFilter { MinQuality = 5.5 });
+        Assert.Equal([ids[1], ids[5], ids[8]], shown.Select(i => i.Id));
+        var gaps = new HiddenGaps(wider, shown);
+        Assert.Equal([3, 2, 1], shown.Select(i => i.HiddenAfter)); // p2–p4; p6, p7; p9 (none before p1 is counted)
+        Assert.Equal([1, 1, 1], shown.Select(i => i.HiddenTilesAfter)); // a burst opens as one
+        Assert.Equal([ids[2], ids[3], ids[4]], gaps.IdsAfter(ids[1]));
+        Assert.Equal([ids[9]], gaps.IdsAfter(ids[8]));
+        Assert.Empty(gaps.IdsAfter(ids[0]));
+
+        // What opening a gap shows: one per moment, the best of it, with the moment's size.
+        var opened = _media.Query(new MediaFilter { Ids = gaps.IdsAfter(ids[1]), Order = MediaOrder.Listed, IncludeScreenshots = true, OnePerMoment = true });
+        Assert.Equal([(ids[2], 3)], opened.Select(i => (i.Id, i.MomentSize)));
+
+        // A moment a shown photo stands for (one per moment) isn't counted again: its number opens it.
+        var best = _media.Query(new MediaFilter { MinQuality = 4.5, OnePerMoment = true });
+        Assert.Equal([ids[1], ids[5], ids[6], ids[8]], best.Select(i => i.Id));
+        _ = new HiddenGaps(wider, best);
+        Assert.Equal([3, 0, 1, 1], best.Select(i => i.HiddenAfter));
+        Assert.Equal([1, 0, 0, 1], best.Select(i => i.HiddenTilesAfter)); // p7 is in p6's moment
+    }
 }

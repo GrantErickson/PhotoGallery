@@ -1,8 +1,10 @@
 using System.Globalization;
+using System.Numerics;
 using Microsoft.UI.Input;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
+using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
@@ -145,7 +147,7 @@ public sealed partial class GalleryView : UserControl
             _settingScreenshots = false;
         }
         _baseFilter = value;
-        if (_loaded) _ = ReloadAsync(keepInView);
+        if (_loaded) _ = ReloadAsync(keepInView, keepInView ? "The selected photo isn't in these results" : null);
     }
 
     private MediaFilter? EffectiveFilter => _baseFilter is not { } f ? null : f with
@@ -190,6 +192,8 @@ public sealed partial class GalleryView : UserControl
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
         StopPreview();
+        _lowerTimer?.Stop();
+        LowerRaised();
         S.Indexing.LibraryChanged -= OnLibraryChanged;
         S.SaveSettings();
     }
@@ -200,12 +204,12 @@ public sealed partial class GalleryView : UserControl
     /// The same view with other filters (or reloaded): keep what's selected, and keep the photo in view (a selected one,
     /// else the one in the middle) where it is on screen, or if it's gone what stands in for it (<see cref="KeepInView"/>).
     /// </param>
-    public async Task ReloadAsync(bool keepPosition = false)
+    /// <param name="whenHidden">What to say when the selected photo isn't in the new list (the filters hide it).</param>
+    public async Task ReloadAsync(bool keepPosition = false, string? whenHidden = null)
     {
         if (EffectiveFilter is not { } filter) return;
         var version = ++_loadVersion;
         Busy.IsActive = true;
-        var spot = keepPosition ? CurrentSpot() : null;
         if (!keepPosition)
         {
             _chosen.Clear();
@@ -225,6 +229,25 @@ public sealed partial class GalleryView : UserControl
             return;
         }
         if (version != _loadVersion) return;
+        _opened.Clear();
+        _gaps = null;
+        await PresentAsync(items, filter, version, keepPosition, whenHidden);
+        if (version == _loadVersion) _ = CountHiddenAsync(filter, items, version);
+    }
+
+    /// <summary>
+    /// Shows a list: with <paramref name="keepPosition"/>, keeping the photo in view (<paramref name="keep"/>, else a
+    /// selected one, else the one in the middle) where it is, the others moving from where they were.
+    /// </summary>
+    private async Task PresentAsync(List<MediaSummary> items, MediaFilter filter, int version, bool keepPosition, string? whenHidden,
+        MediaSummary? keep = null)
+    {
+        var spot = !keepPosition ? null : keep is not null ? SpotOf(keep) ?? CurrentSpot() : CurrentSpot();
+        // The selected photo leaving the view: a picture of it, to fade out where it was.
+        var ghost = spot is { Selected: true } leaving && Animating && !items.Exists(i => i.Id == leaving.Item.Id) ? await CaptureAsync(leaving.Item) : null;
+        if (version != _loadVersion) return;
+        var was = keepPosition && Animating ? TilePositions() : null;
+        _warm = keepPosition ? ShownPictures() : null;
 
         var before = _items;
         var sortBefore = _shownSort;
@@ -254,7 +277,7 @@ public sealed partial class GalleryView : UserControl
                     ? items
                     : new Microsoft.UI.Xaml.Data.CollectionViewSource { IsSourceGrouped = true, Source = MonthGroup.Split(items, Grouping) }.View;
             }
-            CountText.Text = items.Count == 1 ? "1 item" : $"{items.Count:N0} items";
+            ShowCount();
             if (keepPosition) SelectAgain(items);
         }
         finally
@@ -277,20 +300,26 @@ public sealed partial class GalleryView : UserControl
                 // in view) or this sort was left for the other: then back where it was.
                 var sameSort = sort == sortBefore;
                 var anchor = s;
-                var keep = sameSort || s.Selected;
+                var follow = sameSort || s.Selected;
                 if (!sameSort && !s.Selected && sortBefore is { } left)
                 {
                     if (_leftSort is { } earlier && earlier.Sort == sort)
                     {
                         anchor = earlier.Spot;
-                        keep = true;
+                        follow = true;
                     }
                     _leftSort = (left, s);
                 }
-                var index = keep ? KeepInView.Find(items, anchor.Item, sort, sameSort ? before : null) : -1;
-                _standIn = anchor.Selected && index >= 0 && items[index].Id != anchor.Item.Id ? (items[index].Id, anchor.Item) : null;
-                if (index >= 0) ShowAt(items[index], anchor.Top, version);
+                var index = follow ? KeepInView.Find(items, anchor.Item, sort, sameSort ? before : null) : -1;
+                var gone = index < 0 || items[index].Id != anchor.Item.Id;
+                _standIn = anchor.Selected && gone && index >= 0 ? (items[index].Id, anchor.Item) : null;
+                if (index >= 0) ShowAt(items[index], anchor.Top, version, was);
                 else _scroller?.ChangeView(null, 0, null, disableAnimation: true);
+                if (anchor.Selected && gone)
+                {
+                    if (ghost is { } picture) ShowGhost(picture);
+                    if (whenHidden is not null) App.MainWindow.ShowStatus(whenHidden);
+                }
             }
             else if (items.FirstOrDefault(i => _chosen.Contains(i.Id)) is { } chosen)
                 ShowAt(chosen, null, version); // nothing was shown before (no matches): the chosen photo, in the middle
@@ -305,7 +334,24 @@ public sealed partial class GalleryView : UserControl
                 if (!Reveal(reveal)) App.MainWindow.ShowStatus("That photo isn't in this view.");
             });
         }
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, UpdateCurrentDate);
+        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        {
+            UpdateCurrentDate();
+            _warm = null; // laid out
+        });
+    }
+
+    /// <summary>"n items", with the ones shown only because a gap was opened apart; or "n selected".</summary>
+    private void ShowCount()
+    {
+        if (Grid.SelectedItems.Count > 1)
+        {
+            CountText.Text = $"{Grid.SelectedItems.Count:N0} selected";
+            return;
+        }
+        var opened = _opened.Count == 0 ? 0 : _items.Count(i => i.IsExtra);
+        var count = _items.Count - opened;
+        CountText.Text = (count == 1 ? "1 item" : $"{count:N0} items") + (opened > 0 ? $" · {opened:N0} opened" : "");
     }
 
     private static void MarkDayStarts(List<MediaSummary> items, bool dateOrdered)
@@ -334,6 +380,7 @@ public sealed partial class GalleryView : UserControl
 
         if (args.InRecycleQueue)
         {
+            if (GapButton(root) is { } gap) gap.Visibility = Visibility.Collapsed;
             if (ReferenceEquals(_previewRoot, root)) StopPreview();
             (root.Tag as TileState)?.Cancellation.Cancel();
             root.Tag = null;
@@ -345,10 +392,17 @@ public sealed partial class GalleryView : UserControl
         {
             if (ReferenceEquals(_previewRoot, root)) StopPreview();
             (root.Tag as TileState)?.Cancellation.Cancel();
-            image.Background = null;
             SetSelectedVisual(root, args.ItemContainer.IsSelected);
+            FitTile(args.ItemContainer, args.Item as MediaSummary);
             if (args.Item is MediaSummary item) root.Tag = new TileState(item);
-            args.RegisterUpdateCallback(1, OnContainerContentChanging);
+            ShowGapButton(root);
+            // Shown just before the list was loaded again: the picture it had, at once (no blank tile while it loads).
+            if (args.Item is MediaSummary shown && _warm?.GetValueOrDefault(shown.Id) is { } picture) image.Background = picture;
+            else
+            {
+                image.Background = null;
+                args.RegisterUpdateCallback(1, OnContainerContentChanging);
+            }
         }
         else if (args.Phase == 1 && root.Tag is TileState state)
         {
@@ -520,9 +574,20 @@ public sealed partial class GalleryView : UserControl
 
     private void ApplyTileSize()
     {
-        if (Grid?.ItemsPanelRoot is ItemsWrapGrid panel)
-            panel.ItemWidth = panel.ItemHeight = SizeSlider.Value + 4;
+        if (Grid?.ItemsPanelRoot is not ItemsWrapGrid panel) return;
+        panel.ItemWidth = panel.ItemHeight = SizeSlider.Value + 4;
+        foreach (var child in panel.Children)
+            if (child is SelectorItem container) FitTile(container, Grid.ItemFromContainer(container) as MediaSummary);
     }
+
+    /// <summary>
+    /// A photo shown only because its gap was opened is a little smaller, set in from the others in its square (all the
+    /// grid's squares are one size), so what was opened stands apart from what the filters show.
+    /// </summary>
+    private void FitTile(SelectorItem container, MediaSummary? item) =>
+        container.Margin = new Thickness(TileMargin + (item?.IsExtra == true ? Math.Round(SizeSlider.Value * 0.07) : 0));
+
+    private const double TileMargin = 2; // the item style's
 
     // ---------- Timeline jump list ----------
 
@@ -701,27 +766,329 @@ public sealed partial class GalleryView : UserControl
 
     /// <summary>
     /// Scrolls the item's tile to this far from the top of the view (null: the middle): at once if it's laid out, else
-    /// after scrolling to it.
+    /// after scrolling to it. With <paramref name="was"/>, the tiles move there from where they were.
     /// </summary>
-    private void ShowAt(MediaSummary item, double? top, int version)
+    private void ShowAt(MediaSummary item, double? top, int version, Dictionary<long, Windows.Foundation.Point>? was = null)
     {
-        if (PlaceAt(item, top)) return;
-        Grid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading);
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        if (PlaceAt(item, top) is not { } placed)
         {
-            if (version != _loadVersion) return;
+            // A new list: scroll to it and lay it out now, so the first frame shown is already right.
+            Grid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading);
             Grid.UpdateLayout();
-            PlaceAt(item, top);
-        });
+            if (PlaceAt(item, top) is not { } now)
+            {
+                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                {
+                    if (version != _loadVersion) return;
+                    Grid.UpdateLayout();
+                    if (PlaceAt(item, top) is { } later && was is not null) AnimateFrom(was, item, later);
+                });
+                return;
+            }
+            placed = now;
+        }
+        if (was is not null) AnimateFrom(was, item, placed);
     }
 
-    private bool PlaceAt(MediaSummary item, double? top)
+    /// <returns>Where the tile's top is going to be in the view; null if it isn't laid out.</returns>
+    private double? PlaceAt(MediaSummary item, double? top)
     {
-        if (_scroller is not { } scroller || Grid.ContainerFromItem(item) is not GridViewItem { ActualHeight: > 0 } tile) return false;
+        if (_scroller is not { } scroller || Grid.ContainerFromItem(item) is not GridViewItem { ActualHeight: > 0 } tile) return null;
         var now = tile.TransformToVisual(scroller).TransformPoint(new Windows.Foundation.Point(0, 0)).Y;
         var wanted = top ?? (scroller.ViewportHeight - tile.ActualHeight) / 2;
         scroller.ChangeView(null, scroller.VerticalOffset + now - wanted, null, disableAnimation: true);
-        return true;
+        return wanted;
+    }
+
+    // ---------- Animating the change ----------
+
+    private static readonly TimeSpan Glide = TimeSpan.FromMilliseconds(320);
+    private static readonly Windows.UI.ViewManagement.UISettings UiSettings = new();
+
+    /// <summary>Windows' "Animation effects" is on.</summary>
+    private static bool Animating => UiSettings.AnimationsEnabled;
+
+    /// <summary>The item's tile and how far its top is from the top of the view, if it's laid out.</summary>
+    private (MediaSummary Item, double Top, bool Selected)? SpotOf(MediaSummary item) =>
+        _scroller is { } scroller && Grid.ContainerFromItem(item) is GridViewItem { ActualHeight: > 0 } tile
+            ? (item, tile.TransformToVisual(scroller).TransformPoint(new Windows.Foundation.Point(0, 0)).Y, tile.IsSelected)
+            : null;
+
+    /// <summary>The pictures of the tiles laid out (by item), for their new tiles while a list is loaded again.</summary>
+    private Dictionary<long, Brush>? _warm;
+
+    private Dictionary<long, Brush> ShownPictures()
+    {
+        var pictures = new Dictionary<long, Brush>();
+        if (Grid.ItemsPanelRoot is not { } panel) return pictures;
+        foreach (var child in panel.Children)
+            if (child is GridViewItem { ContentTemplateRoot: Grid { Tag: TileState state, Children: [Border { Background: ImageBrush picture }, ..] } })
+                pictures.TryAdd(state.Item.Id, picture);
+        return pictures;
+    }
+
+    /// <summary>Where the tiles in view are (by item), to move them from when the list changes.</summary>
+    private Dictionary<long, Windows.Foundation.Point> TilePositions()
+    {
+        var positions = new Dictionary<long, Windows.Foundation.Point>();
+        if (_scroller is not { ViewportHeight: > 0 } scroller || Grid.ItemsPanelRoot is not { } panel) return positions;
+        foreach (var child in panel.Children)
+        {
+            if (child is not GridViewItem { ActualHeight: > 0 } tile || Grid.ItemFromContainer(tile) is not MediaSummary item) continue;
+            var at = tile.TransformToVisual(scroller).TransformPoint(new Windows.Foundation.Point(0, 0));
+            if (at.Y + tile.ActualHeight > 0 && at.Y < scroller.ViewportHeight) positions.TryAdd(item.Id, at);
+        }
+        return positions;
+    }
+
+    /// <summary>
+    /// The tiles in view glide from where they were (<paramref name="was"/>) to where they are now; ones that weren't in
+    /// view fade in. The view may not have scrolled yet: <paramref name="anchor"/>'s top is about to be <paramref name="anchorTop"/>.
+    /// </summary>
+    private void AnimateFrom(Dictionary<long, Windows.Foundation.Point> was, MediaSummary anchor, double anchorTop)
+    {
+        if (_scroller is not { } scroller || Grid.ItemsPanelRoot is not { } panel) return;
+        Grid.UpdateLayout();
+        var shift = Grid.ContainerFromItem(anchor) is UIElement placed
+            ? placed.TransformToVisual(scroller).TransformPoint(new Windows.Foundation.Point(0, 0)).Y - anchorTop
+            : 0;
+        var compositor = ElementCompositionPreview.GetElementVisual(Grid).Compositor;
+        var easing = compositor.CreateCubicBezierEasingFunction(new Vector2(0.1f, 0.9f), new Vector2(0.2f, 1f));
+        foreach (var child in panel.Children)
+        {
+            if (child is not GridViewItem { ActualHeight: > 0 } tile || Grid.ItemFromContainer(tile) is not MediaSummary item) continue;
+            var at = tile.TransformToVisual(scroller).TransformPoint(new Windows.Foundation.Point(0, 0));
+            var y = at.Y - shift;
+            if (y + tile.ActualHeight <= 0 || y >= scroller.ViewportHeight) continue;
+            var visual = ElementCompositionPreview.GetElementVisual(tile);
+            if (was.TryGetValue(item.Id, out var from))
+            {
+                var (dx, dy) = (from.X - at.X, from.Y - y);
+                if (Math.Abs(dx) < 1 && Math.Abs(dy) < 1) continue;
+                ElementCompositionPreview.SetIsTranslationEnabled(tile, true);
+                var move = compositor.CreateVector3KeyFrameAnimation();
+                move.InsertKeyFrame(0, new Vector3((float)dx, (float)dy, 0));
+                move.InsertKeyFrame(1, Vector3.Zero, easing);
+                move.Duration = Glide;
+                visual.StartAnimation("Translation", move);
+                if (ReferenceEquals(item, anchor)) RaiseWhileGliding(tile); // over the others it passes
+            }
+            else
+            {
+                var fade = compositor.CreateScalarKeyFrameAnimation();
+                fade.InsertKeyFrame(0, 0);
+                fade.InsertKeyFrame(1, 1, easing);
+                fade.Duration = Glide;
+                visual.StartAnimation("Opacity", fade);
+            }
+        }
+    }
+
+    private UIElement? _raised;
+    private Microsoft.UI.Dispatching.DispatcherQueueTimer? _lowerTimer; // one, kept: not a new timer left to the collector per glide
+
+    private void RaiseWhileGliding(UIElement tile)
+    {
+        LowerRaised();
+        _raised = tile;
+        Canvas.SetZIndex(tile, 1);
+        if (_lowerTimer is null)
+        {
+            _lowerTimer = DispatcherQueue.CreateTimer();
+            _lowerTimer.Interval = Glide;
+            _lowerTimer.IsRepeating = false;
+            _lowerTimer.Tick += (_, _) => LowerRaised();
+        }
+        _lowerTimer.Stop();
+        _lowerTimer.Start();
+    }
+
+    private void LowerRaised()
+    {
+        if (_raised is { } tile) Canvas.SetZIndex(tile, 0);
+        _raised = null;
+    }
+
+    /// <summary>A picture of the item's tile and where it is over the grid, to fade out there when it leaves.</summary>
+    private async Task<(ImageSource Picture, Windows.Foundation.Rect At)?> CaptureAsync(MediaSummary item)
+    {
+        if (Grid.ContainerFromItem(item) is not GridViewItem { ActualHeight: > 0 } tile) return null;
+        var at = tile.TransformToVisual(Ghosts).TransformBounds(new Windows.Foundation.Rect(0, 0, tile.ActualWidth, tile.ActualHeight));
+        var picture = new RenderTargetBitmap();
+        try
+        {
+            await picture.RenderAsync(tile);
+        }
+        catch (Exception ex) when (ex is ArgumentException or System.Runtime.InteropServices.COMException)
+        {
+            return null; // not shown any more
+        }
+        return (picture, at);
+    }
+
+    /// <summary>The picture of a photo that left the view, fading and shrinking away where it was.</summary>
+    private async void ShowGhost((ImageSource Picture, Windows.Foundation.Rect At) ghost)
+    {
+        var image = new Image { Source = ghost.Picture, Width = ghost.At.Width, Height = ghost.At.Height, Stretch = Stretch.Fill };
+        Canvas.SetLeft(image, ghost.At.X);
+        Canvas.SetTop(image, ghost.At.Y);
+        Ghosts.Children.Add(image);
+        var visual = ElementCompositionPreview.GetElementVisual(image);
+        var compositor = visual.Compositor;
+        visual.CenterPoint = new Vector3((float)ghost.At.Width / 2, (float)ghost.At.Height / 2, 0);
+        var fade = compositor.CreateScalarKeyFrameAnimation();
+        fade.InsertKeyFrame(0, 1);
+        fade.InsertKeyFrame(1, 0);
+        fade.Duration = Glide * 1.5;
+        var shrink = compositor.CreateVector3KeyFrameAnimation();
+        shrink.InsertKeyFrame(0, Vector3.One);
+        shrink.InsertKeyFrame(1, new Vector3(0.8f, 0.8f, 1));
+        shrink.Duration = Glide * 1.5;
+        visual.StartAnimation("Opacity", fade);
+        visual.StartAnimation("Scale", shrink);
+        await Task.Delay(Glide * 1.5 + TimeSpan.FromMilliseconds(100));
+        if (IsLoaded) Ghosts.Children.Remove(image);
+    }
+
+    // ---------- What the filters hide between the photos shown ----------
+
+    private HiddenGaps? _gaps;
+
+    /// <summary>The items whose gap (the photos the filters hide after them) is open.</summary>
+    private readonly HashSet<long> _opened = [];
+
+    /// <summary>The filter bar narrows the view (rather than only sorting it or choosing utility shots).</summary>
+    private bool Narrowed =>
+        KindBox.SelectedIndex > 0 || RatingBox.SelectedIndex > 0 || QualityBox.SelectedIndex > 0 || OffersMoments && MomentsToggle.IsChecked == true ||
+        MotionToggle.IsChecked == true || _people.Count > 0;
+
+    /// <summary>The view without the filter bar's narrowing (kind, rating, quality, one per moment, Live, people).</summary>
+    private MediaFilter? WiderFilter => EffectiveFilter is { } effective && _baseFilter is { } f
+        ? effective with
+        {
+            Kinds = KindFilter.All,
+            MinRating = f.MinRating,
+            MinQuality = f.MinQuality,
+            OnePerMoment = f.OnePerMoment,
+            MotionOnly = f.MotionOnly,
+            People = f.People,
+        }
+        : null;
+
+    /// <summary>Counts what the filters hide between the photos shown, in the background, for the "+n" on hover.</summary>
+    private async Task CountHiddenAsync(MediaFilter filter, List<MediaSummary> shown, int version)
+    {
+        // Between two of the best-looking photos is no place in particular.
+        if (!Narrowed || KeepInView.SortOf(filter) == KeepInView.Sort.BestLooking || WiderFilter is not { } wider) return;
+        try
+        {
+            var gaps = await Task.Run(() => new HiddenGaps(S.Media.QueryKeys(wider), shown));
+            if (version != _loadVersion) return;
+            _gaps = gaps;
+            ShowGapButtons();
+        }
+        catch (Exception ex)
+        {
+            PhotoGallery.Core.Log.Error("Counting the photos the filters hide failed", ex);
+        }
+    }
+
+    private static Button? GapButton(Grid root) => root.Children.OfType<Button>().FirstOrDefault(b => b.Tag as string == "gap");
+
+    /// <summary>The tile under the pointer.</summary>
+    private Grid? _hovered;
+
+    private void OnTilePointerEntered(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Grid root) return;
+        var left = _hovered;
+        _hovered = root;
+        if (left is not null && !ReferenceEquals(left, root)) ShowGapButton(left);
+        ShowGapButton(root);
+    }
+
+    private void OnTilePointerExited(object sender, PointerRoutedEventArgs e)
+    {
+        if (sender is not Grid root) return;
+        if (ReferenceEquals(_hovered, root)) _hovered = null;
+        ShowGapButton(root);
+    }
+
+    /// <summary>
+    /// On the tile under the pointer, and on the one selected photo (for the keyboard and touch): how many photos the
+    /// filters hide between it and the next (+n), or Fold on an opened gap.
+    /// </summary>
+    private void ShowGapButton(Grid root)
+    {
+        if (GapButton(root) is not { Content: StackPanel { Children: [TextBlock text, FontIcon icon] } } button) return;
+        var item = (root.Tag as TileState)?.Item;
+        var offered = item is not null && (ReferenceEquals(root, _hovered) || Grid.SelectedItems.Count == 1 && ReferenceEquals(Grid.SelectedItem, item));
+        if (offered && (item!.IsExtra || _opened.Contains(item.Id)))
+        {
+            text.Text = "Fold";
+            icon.Glyph = "";
+            ToolTipService.SetToolTip(button, item.IsExtra
+                ? "Shown because you opened what the filters hide here: hide these again"
+                : "Hide the photos opened here again");
+        }
+        else if (offered && _gaps is not null && item!.HiddenTilesAfter > 0)
+        {
+            text.Text = $"+{item.HiddenTilesAfter:N0}";
+            icon.Glyph = "";
+            ToolTipService.SetToolTip(button, item.HiddenTilesAfter == item.HiddenAfter
+                ? $"{Photos(item.HiddenAfter)} the filters hide between this one and the next: show them here"
+                : $"{item.HiddenAfter:N0} photos the filters hide between this one and the next ({item.HiddenTilesAfter:N0} with similar shots grouped): show them here");
+        }
+        else offered = false;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(button, offered ? text.Text : "");
+        button.Visibility = offered ? Visibility.Visible : Visibility.Collapsed;
+
+        static string Photos(int n) => n == 1 ? "1 photo" : $"{n:N0} photos";
+    }
+
+    /// <summary>The gap buttons of the tiles laid out, after the selection or the counts change.</summary>
+    private void ShowGapButtons()
+    {
+        if (Grid.ItemsPanelRoot is not { } panel) return;
+        foreach (var child in panel.Children)
+            if (child is GridViewItem { ContentTemplateRoot: Grid root }) ShowGapButton(root);
+    }
+
+    /// <summary>
+    /// Opens the gap after a photo: the photos the filters hide there, one per moment, slide into the roll after it
+    /// (outlined); again, or on one of them, folds them away.
+    /// </summary>
+    private async void OnGapClick(object sender, RoutedEventArgs e)
+    {
+        if (sender is not Button button || FindAncestor<Grid>(button, g => g.Tag is TileState) is not { Tag: TileState state } ||
+            EffectiveFilter is not { } filter)
+            return;
+        button.Visibility = Visibility.Collapsed;
+        var clicked = state.Item;
+        var opener = clicked.OpenedFrom ?? clicked.Id;
+        var version = _loadVersion;
+        List<MediaSummary> items;
+        if (clicked.IsExtra || _opened.Contains(opener))
+        {
+            _opened.Remove(opener);
+            items = _items.Where(i => i.OpenedFrom != opener).ToList();
+        }
+        else
+        {
+            if (_gaps?.IdsAfter(opener) is not { Count: > 0 } ids) return;
+            var found = await Task.Run(() => S.Media.Query(new MediaFilter { Ids = ids, Order = MediaOrder.Listed, IncludeScreenshots = true, OnePerMoment = true }));
+            if (version != _loadVersion) return;
+            // A moment a photo shown stands for opens from its number instead.
+            var stoodFor = _items.Where(i => i.StandsForMoment).Select(i => i.MomentId).ToHashSet();
+            var extras = found.Where(i => i.MomentId is null || !stoodFor.Contains(i.MomentId)).ToList();
+            var at = _items.FindIndex(i => i.Id == opener);
+            if (extras.Count == 0 || at < 0) return;
+            foreach (var extra in extras) extra.OpenedFrom = opener;
+            items = [.. _items];
+            items.InsertRange(at + 1, extras);
+            _opened.Add(opener);
+        }
+        await PresentAsync(items, filter, ++_loadVersion, keepPosition: true, whenHidden: null, keep: clicked);
     }
 
     /// <summary>Selects the chosen items the new list has, in runs (so thousands come back at once).</summary>
@@ -1115,16 +1482,18 @@ public sealed partial class GalleryView : UserControl
         var names = _allPeople?.Where(p => _people.Contains(p.Row.Id)).Select(p => p.Name).ToList()
                     ?? _people.Select(id => S.People.Get(id)?.DisplayName).OfType<string>().ToList();
         PeopleText.Text = names.Count switch { 0 => "Anyone", 1 => names[0], _ => $"{names[0]} + {names.Count - 1}" };
-        if (_loaded) _ = ReloadAsync(keepInView);
+        if (_loaded) _ = ReloadAsync(keepInView, keepInView ? HiddenByFilters : null);
     }
 
     // ---------- Filters and selection ----------
+
+    private const string HiddenByFilters = "The selected photo is hidden by these filters (it's selected again when they show it)";
 
     private bool _settingScreenshots;
 
     private void OnFilterChanged(object sender, RoutedEventArgs e)
     {
-        if (_loaded && !_settingScreenshots) _ = ReloadAsync(keepPosition: true);
+        if (_loaded && !_settingScreenshots) _ = ReloadAsync(keepPosition: true, HiddenByFilters);
     }
 
     /// <summary>The tile's selection overlay (accent border, tint and check) — stronger than the default highlight.</summary>
@@ -1150,6 +1519,7 @@ public sealed partial class GalleryView : UserControl
     {
         UpdateSelectedVisuals(e.AddedItems, selected: true);
         UpdateSelectedVisuals(e.RemovedItems, selected: false);
+        ShowGapButtons();
         if (!_reloading)
         {
             if (!_restoringSelection)
@@ -1167,8 +1537,7 @@ public sealed partial class GalleryView : UserControl
         var multi = count > 1;
         SelectionBar.Visibility = multi ? Visibility.Visible : Visibility.Collapsed;
         FilterBar.Visibility = multi || !_showFilterBar ? Visibility.Collapsed : Visibility.Visible;
-        if (multi) CountText.Text = $"{count:N0} selected";
-        else CountText.Text = _items.Count == 1 ? "1 item" : $"{_items.Count:N0} items";
+        ShowCount();
         CompressButton.Visibility = multi && Grid.SelectedItems.OfType<MediaSummary>().Any(i => i.Kind == PhotoGallery.Core.Media.MediaKind.Video)
             ? Visibility.Visible
             : Visibility.Collapsed;

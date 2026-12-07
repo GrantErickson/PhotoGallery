@@ -636,18 +636,29 @@ public sealed partial class MainWindow : Window
         ShowCompression();
     }
 
-    /// <summary>Shows a message in the status bar; non-sticky messages clear after a few seconds.</summary>
+    /// <summary>The latest sticky status (background progress), shown again when a message ends.</summary>
+    private string _stickyStatus = "";
+
+    /// <summary>
+    /// Shows a message in the status bar for a few seconds, or with <paramref name="sticky"/> until replaced. Sticky ones
+    /// (background progress, which comes often) wait while a message is shown, so it can be read.
+    /// </summary>
     public void ShowStatus(string message, bool sticky = false)
     {
-        if (Viewer.Visibility == Visibility.Visible && !sticky) Viewer.ShowToast(message);
+        if (sticky)
+        {
+            _stickyStatus = message;
+            if (_statusTimer is not { IsEnabled: true }) StatusText.Text = message;
+            return;
+        }
+        if (Viewer.Visibility == Visibility.Visible) Viewer.ShowToast(message);
         StatusText.Text = message;
         _statusTimer?.Stop();
-        if (sticky) return;
         _statusTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(6) };
         _statusTimer.Tick += (_, _) =>
         {
             _statusTimer?.Stop();
-            if (StatusText.Text == message) StatusText.Text = "";
+            if (StatusText.Text == message) StatusText.Text = _stickyStatus;
         };
         _statusTimer.Start();
     }

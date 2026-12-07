@@ -97,6 +97,14 @@ public sealed class MediaSummary
     public int MomentSize { get; set; }
     public bool StandsForMoment => MomentSize > 1;
 
+    /// <summary>Set by the view (<see cref="HiddenGaps"/>): photos the filters hide between this one and the next one shown.</summary>
+    public int HiddenAfter { get; set; }
+    /// <summary>Set by the view: how many tiles opening that gap shows (one per moment).</summary>
+    public int HiddenTilesAfter { get; set; }
+    /// <summary>Set by the view: shown only because the gap after this item was opened.</summary>
+    public long? OpenedFrom { get; set; }
+    public bool IsExtra => OpenedFrom is not null;
+
     /// <summary>The faces' middle as fractions of the long side, if known (for cropping tiles around people).</summary>
     public (double X, double Y)? Focus => FaceFocus is { } f ? (f / 100000 / 10000.0, f % 100000 / 10000.0) : null;
 

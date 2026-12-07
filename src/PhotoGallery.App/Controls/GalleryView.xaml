@@ -198,6 +198,13 @@
             CanDragItems="True"
             DragItemsStarting="OnDragItemsStarting"
             DragItemsCompleted="OnDragItemsCompleted">
+            <!-- Not the default entrance and content animations: a list loaded again moves its tiles from where they were (code-behind). -->
+            <GridView.ItemContainerTransitions>
+                <TransitionCollection>
+                    <AddDeleteThemeTransition />
+                    <ReorderThemeTransition />
+                </TransitionCollection>
+            </GridView.ItemContainerTransitions>
             <GridView.ItemContainerStyle>
                 <Style TargetType="GridViewItem" BasedOn="{StaticResource DefaultGridViewItemStyle}">
                     <Setter Property="Margin" Value="2" />
@@ -223,7 +230,8 @@
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="data:MediaSummary">
                     <!-- Children order matters to code-behind: [0] picture (an image brush, shifted to show faces) ... [^2] day accent bar, [^1] selection overlay; the stars are the only TextBlock child. -->
-                    <Grid Background="{ThemeResource ControlAltFillColorSecondaryBrush}" CornerRadius="4" DoubleTapped="OnTileDoubleTapped" RightTapped="OnTileRightTapped">
+                    <Grid Background="{ThemeResource ControlAltFillColorSecondaryBrush}" CornerRadius="4" DoubleTapped="OnTileDoubleTapped" RightTapped="OnTileRightTapped"
+                          PointerEntered="OnTilePointerEntered" PointerExited="OnTilePointerExited">
                         <Border />
                         <StackPanel Orientation="Horizontal" Spacing="4" Margin="6" HorizontalAlignment="Left" VerticalAlignment="Top">
                             <Border Visibility="{x:Bind app:Format.Visible(StartsDay)}" Padding="8,2" CornerRadius="10"
@@ -262,6 +270,18 @@
                         </StackPanel>
                         <TextBlock Visibility="{x:Bind app:Format.HasRating(Rating)}" Text="{x:Bind app:Format.Stars(Rating)}"
                                    Margin="6" FontSize="12" Foreground="Gold" HorizontalAlignment="Left" VerticalAlignment="Bottom" />
+                        <!-- Shown only because the gap it's in was opened (the filters hide it). -->
+                        <Rectangle Visibility="{x:Bind app:Format.Visible(IsExtra)}" Stroke="#D9FFFFFF" StrokeThickness="2" StrokeDashArray="3,2"
+                                   RadiusX="4" RadiusY="4" IsHitTestVisible="False" />
+                        <!-- On hover and on the selected photo: the photos the filters hide between it and the next (+n), or Fold. Set from code. -->
+                        <Button Tag="gap" AutomationProperties.AutomationId="GapButton" Visibility="Collapsed" Click="OnGapClick" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                Margin="0,0,6,0" Padding="10,4" MinHeight="0" CornerRadius="12" Background="#D9000000"
+                                BorderBrush="#80FFFFFF" BorderThickness="1">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <TextBlock FontSize="13" FontWeight="SemiBold" Foreground="White" />
+                                <FontIcon FontSize="10" Foreground="White" />
+                            </StackPanel>
+                        </Button>
                         <Border Visibility="{x:Bind app:Format.Visible(StartsDay)}" Width="4" HorizontalAlignment="Left"
                                 Background="{ThemeResource AccentFillColorDefaultBrush}" IsHitTestVisible="False" />
                         <Grid Visibility="Collapsed" IsHitTestVisible="False" BorderThickness="4" CornerRadius="4"
@@ -276,6 +296,9 @@
                 </DataTemplate>
             </GridView.ItemTemplate>
         </GridView>
+
+        <!-- Pictures of photos leaving the view, fading out where they were. -->
+        <Canvas x:Name="Ghosts" Grid.Row="1" IsHitTestVisible="False" />
 
         <TextBlock x:Name="EmptyText" Grid.Row="1" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" TextWrapping="Wrap" TextAlignment="Center" />

@@ -264,6 +264,14 @@ public sealed class MediaRepository(GalleryDatabase database)
         return filter is { OnePerMoment: true, MomentId: null } ? BestOfEachMoment(db, items) : items;
     }
 
+    /// <summary>Just the ids and moments of what <see cref="Query"/> lists (without one per moment), in its order: light enough to load beside it.</summary>
+    public List<(long Id, long? MomentId)> QueryKeys(MediaFilter filter)
+    {
+        var (sql, parameters) = BuildQuery(filter, "m.Id, m.MomentId");
+        using var db = database.Open();
+        return db.Query<(long, long?)>(sql, parameters).AsList();
+    }
+
     public long Count(MediaFilter filter)
     {
         if (filter is { OnePerMoment: true, MomentId: null }) return Query(filter).Count;
@@ -284,8 +292,13 @@ public sealed class MediaRepository(GalleryDatabase database)
             if (item.MomentId is { } moment && (!best.TryGetValue(moment, out var current) || Better(item, current)))
                 best[moment] = item;
         if (best.Count == 0) return items;
-        var sizes = db.Query<(long Moment, int Size)>(
-            "SELECT MomentId, count(*) FROM Media WHERE MomentId IS NOT NULL AND IsHidden = 0 GROUP BY MomentId").ToDictionary(s => s.Moment, s => s.Size);
+        // A few moments (an opened gap): just theirs; else all of them at once.
+        var sizes = (best.Count <= 500
+                ? db.Query<(long Moment, int Size)>(
+                    "SELECT MomentId, count(*) FROM Media WHERE MomentId IN @moments AND IsHidden = 0 GROUP BY MomentId", new { moments = best.Keys })
+                : db.Query<(long Moment, int Size)>(
+                    "SELECT MomentId, count(*) FROM Media WHERE MomentId IS NOT NULL AND IsHidden = 0 GROUP BY MomentId"))
+            .ToDictionary(s => s.Moment, s => s.Size);
         var kept = new List<MediaSummary>(items.Count);
         foreach (var item in items)
         {

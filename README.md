@@ -29,6 +29,12 @@ works out live in its own database.
     the photo in the middle stays put. When a filter hides that photo, the nearest one in time (in its moment, if it
     has one) takes its spot, and turning the filter off again brings the photo back there. Best first starts at the top
     unless a photo is selected; turning it off goes back to where you were.
+  - The change is animated so you can follow it: the photos that stay glide to their new places, new ones fade in, and
+    a selected photo a filter hides fades away where it was. Off when Windows' *Animation effects* are off.
+  - **What the filters hide between photos**: point at a photo (or select one) and **+n** on it says how many photos
+    the filters hide between it and the next one shown. Click it to open them right after it, one per moment, a little
+    smaller and with a dashed outline, e.g. to see whether there are other good ones around a photo you like. **Fold** hides them again,
+    and so does changing a filter. Not with Best first.
 - **Quality: find the best photos fast**, say to pick a year's best for a family calendar: the timeline with *Best
   photos*, perhaps with the family in the people filter, then scroll to the year. Each photo is judged on this PC for how
   good it looks by LAION's aesthetic predictor, trained on people's 1–10 ratings of photos, from the same CLIP
