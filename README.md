@@ -21,9 +21,15 @@ works out live in its own database.
   - HEIC, RAW and other photos, photos stored sideways, and photos with edits kept in the gallery go as an upright
     JPEG that looks as it does here, with the date taken, camera and the file's own location.
   - One photo is copied as a picture too, for apps that only take pictures.
-- **Filters** on every gallery: photos or videos, minimum rating, **quality** (good / great / best photos), **one per
-  moment**, Live Photos only, utility shots (none / with / only), and **people** (photos with everyone you pick, chosen
-  from face avatars). **Best first** puts the best-looking photos first instead of by date (in an album too).
+- **Filters** on every gallery: photos or videos, **quality**, Live Photos only, utility shots (none / with / only), and
+  **people** (photos with everyone you pick, chosen from face avatars).
+  - The **quality** button holds what goes with how good: good / great / best photos, **one per moment**, **best first**
+    (the best photos first instead of by date, in an album too) and only photos you've rated (1–5 stars and up). It
+    says what's chosen, e.g. *Best photos · one per moment*.
+  - Choosing good, great or best turns one per moment on too, since a burst's shots look alike and would all pass; back
+    to any quality turns it off again, unless you turned it on yourself.
+  - **Your stars count as quality**: a photo you've rated goes by its stars instead of the model's score, ★★★ good,
+    ★★★★ great, ★★★★★ best, and one or two stars is never good. Best first ranks them the same way.
   - Changing a filter (or a search's sort, or the tile size) **keeps your place**: the selected photo stays selected,
     where it was on screen, so e.g. going from *Best photos* to *Good photos* shows more around it. Without a selection
     the photo in the middle stays put. When a filter hides that photo, the nearest one in time (in its moment, if it
@@ -33,8 +39,8 @@ works out live in its own database.
     a selected photo a filter hides fades away where it was. Off when Windows' *Animation effects* are off.
   - **What the filters hide between photos**: point at a photo (or select one) and **+n** on it says how many photos
     the filters hide between it and the next one shown. Click it to open them right after it, one per moment, a little
-    smaller and with a dashed outline, e.g. to see whether there are other good ones around a photo you like. **Fold** hides them again,
-    and so does changing a filter. Not with Best first.
+    smaller and with a dashed outline, e.g. to see whether there are other good ones around a photo you like. **Fold**
+    hides them again, and so does changing a filter. Not with Best first.
 - **Quality: find the best photos fast**, say to pick a year's best for a family calendar: the timeline with *Best
   photos*, perhaps with the family in the people filter, then scroll to the year. Each photo is judged on this PC for how
   good it looks by LAION's aesthetic predictor, trained on people's 1–10 ratings of photos, from the same CLIP

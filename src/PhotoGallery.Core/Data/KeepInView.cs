@@ -81,10 +81,11 @@ public static class KeepInView
         return nearest;
     }
 
-    /// <summary>As <see cref="MediaOrder.BestLooking"/> sorts: scored ones first, best first, then newest.</summary>
+    /// <summary>As <see cref="MediaOrder.BestLooking"/> sorts: by level (stars or score), then scored ones first, best first, then newest.</summary>
     private static int CompareBestLooking(MediaSummary a, MediaSummary b)
     {
-        var c = (a.Quality is null).CompareTo(b.Quality is null);
+        var c = Similarity.PhotoQuality.Rank(b.Rating, b.Quality).CompareTo(Similarity.PhotoQuality.Rank(a.Rating, a.Quality));
+        if (c == 0) c = (a.Quality is null).CompareTo(b.Quality is null);
         if (c == 0 && a.Quality is { } qa && b.Quality is { } qb) c = qb.CompareTo(qa);
         if (c == 0) c = b.DateTaken.CompareTo(a.DateTaken);
         if (c == 0) c = b.Id.CompareTo(a.Id);

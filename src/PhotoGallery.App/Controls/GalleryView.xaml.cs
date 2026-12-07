@@ -84,7 +84,11 @@ public sealed partial class GalleryView : UserControl
     public bool OffersBestFirst
     {
         get => BestFirstToggle.Visibility == Visibility.Visible;
-        set => BestFirstToggle.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        set
+        {
+            BestFirstToggle.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            ShowQualityChoice();
+        }
     }
 
     private bool BestFirst => OffersBestFirst && BestFirstToggle.IsChecked == true;
@@ -93,14 +97,18 @@ public sealed partial class GalleryView : UserControl
     public bool OffersMoments
     {
         get => MomentsToggle.Visibility == Visibility.Visible;
-        set => MomentsToggle.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+        set
+        {
+            MomentsToggle.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            ShowQualityChoice();
+        }
     }
 
     /// <summary>The filter bar's choices (kind, rating, quality, one per moment, best first, Live, screenshots, people).</summary>
     public sealed record ViewFilters(int Kind, int Rating, int Quality, bool Moments, bool BestFirst, bool Live, int Screenshots, IReadOnlyList<long> People);
 
     public ViewFilters Filters =>
-        new(KindBox.SelectedIndex, RatingBox.SelectedIndex, QualityBox.SelectedIndex, MomentsToggle.IsChecked == true, BestFirstToggle.IsChecked == true,
+        new(KindBox.SelectedIndex, RatingBox.SelectedIndex, QualityLevels.SelectedIndex, MomentsToggle.IsChecked == true, BestFirstToggle.IsChecked == true,
             MotionToggle.IsChecked == true, ScreenshotBox.SelectedIndex, [.. _people]);
 
     /// <summary>Sets the filter bar (before the view loads, or it reloads).</summary>
@@ -112,7 +120,7 @@ public sealed partial class GalleryView : UserControl
         {
             KindBox.SelectedIndex = filters.Kind;
             RatingBox.SelectedIndex = filters.Rating;
-            QualityBox.SelectedIndex = filters.Quality;
+            QualityLevels.SelectedIndex = filters.Quality;
             MomentsToggle.IsChecked = filters.Moments;
             BestFirstToggle.IsChecked = filters.BestFirst;
             MotionToggle.IsChecked = filters.Live;
@@ -122,6 +130,9 @@ public sealed partial class GalleryView : UserControl
         {
             _settingScreenshots = false;
         }
+        _level = Math.Max(0, filters.Quality);
+        _momentsWithQuality = false;
+        ShowQualityChoice();
         _people.Clear();
         _people.UnionWith(filters.People);
         PeopleChanged(keepInView: false);
@@ -154,7 +165,7 @@ public sealed partial class GalleryView : UserControl
     {
         Kinds = (KindFilter)Math.Max(0, KindBox.SelectedIndex),
         MinRating = Math.Max(f.MinRating, RatingBox.SelectedIndex),
-        MinQuality = PhotoQuality.Threshold((QualityLevel)Math.Max(0, QualityBox.SelectedIndex)) is { } quality
+        MinQuality = PhotoQuality.Threshold((QualityLevel)Math.Max(0, QualityLevels.SelectedIndex)) is { } quality
             ? Math.Max(quality, f.MinQuality ?? quality)
             : f.MinQuality,
         OnePerMoment = f.OnePerMoment || OffersMoments && MomentsToggle.IsChecked == true,
@@ -285,8 +296,8 @@ public sealed partial class GalleryView : UserControl
             _reloading = false;
         }
         JumpList.Visibility = Flat ? Visibility.Collapsed : Visibility.Visible;
-        EmptyText.Text = QualityBox.SelectedIndex > 0
-            ? $"{EmptyMessage}\nThe quality filter shows only photos judged that good, once they've been compared (Settings › Similar photos)."
+        EmptyText.Text = QualityLevels.SelectedIndex > 0
+            ? $"{EmptyMessage}\nThe quality filter shows only photos judged that good (or rated that well), once they've been compared (Settings › Similar photos)."
             : EmptyMessage;
         EmptyText.Visibility = items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         BuildJumpList();
@@ -959,7 +970,7 @@ public sealed partial class GalleryView : UserControl
 
     /// <summary>The filter bar narrows the view (rather than only sorting it or choosing utility shots).</summary>
     private bool Narrowed =>
-        KindBox.SelectedIndex > 0 || RatingBox.SelectedIndex > 0 || QualityBox.SelectedIndex > 0 || OffersMoments && MomentsToggle.IsChecked == true ||
+        KindBox.SelectedIndex > 0 || RatingBox.SelectedIndex > 0 || QualityLevels.SelectedIndex > 0 || OffersMoments && MomentsToggle.IsChecked == true ||
         MotionToggle.IsChecked == true || _people.Count > 0;
 
     /// <summary>The view without the filter bar's narrowing (kind, rating, quality, one per moment, Live, people).</summary>
@@ -1262,7 +1273,8 @@ public sealed partial class GalleryView : UserControl
             ? ids.Count == 1 ? $"Rated {Format.Stars(rating)}" : $"Rated {ids.Count:N0} items {Format.Stars(rating)}"
             : ids.Count == 1 ? "Rating cleared" : $"Cleared the rating of {ids.Count:N0} items");
         // Filtered by rating, or showing the best of each moment (the highest rated): items can come and go.
-        if (EffectiveFilter is { MinRating: > 0 } or { OnePerMoment: true })
+        // Stars decide what's shown (and, as they count as quality, where it comes best first): load it again.
+        if (EffectiveFilter is { MinRating: > 0 } or { OnePerMoment: true } or { MinQuality: not null } or { Order: MediaOrder.BestLooking })
         {
             _ = ReloadAsync(keepPosition: true);
             return;
@@ -1493,7 +1505,51 @@ public sealed partial class GalleryView : UserControl
 
     private void OnFilterChanged(object sender, RoutedEventArgs e)
     {
-        if (_loaded && !_settingScreenshots) _ = ReloadAsync(keepPosition: true, HiddenByFilters);
+        if (!_initialized || _settingScreenshots) return; // boxes report their first choice while XAML initializes
+        if (ReferenceEquals(sender, QualityLevels))
+        {
+            var level = Math.Max(0, QualityLevels.SelectedIndex);
+            if (level == _level) return; // the same (the choices shown for the first time)
+            MomentsFollow(level);
+            _level = level;
+        }
+        else if (ReferenceEquals(sender, MomentsToggle)) _momentsWithQuality = false; // chosen by hand: it stays
+        ShowQualityChoice();
+        if (_loaded) _ = ReloadAsync(keepPosition: true, HiddenByFilters);
+    }
+
+    private int _level; // the quality level chosen
+    private bool _momentsWithQuality; // one per moment turned on by choosing a level, not by hand
+
+    /// <summary>
+    /// Choosing how good turns on one per moment (a burst's shots look alike, so they'd all pass); going back to any
+    /// quality turns it off again, unless it was turned on by hand.
+    /// </summary>
+    private void MomentsFollow(int level)
+    {
+        if (_level == 0 && level > 0 && OffersMoments && MomentsToggle.IsChecked != true)
+        {
+            MomentsToggle.IsChecked = true;
+            _momentsWithQuality = true;
+        }
+        else if (level == 0 && _momentsWithQuality)
+        {
+            MomentsToggle.IsChecked = false;
+            _momentsWithQuality = false;
+        }
+    }
+
+    /// <summary>The quality button's text: what's chosen in it, e.g. "Best photos · one per moment".</summary>
+    private void ShowQualityChoice()
+    {
+        var parts = new List<string>();
+        if (QualityLevels.SelectedIndex is >= 1 and <= 3 and var level)
+            parts.Add(level switch { 1 => "Good photos", 2 => "Great photos", _ => "Best photos" });
+        if (RatingBox.SelectedIndex > 0 && RatingBox.SelectedItem is string stars) parts.Add(stars);
+        if (OffersMoments && MomentsToggle.IsChecked == true) parts.Add("one per moment");
+        if (BestFirst) parts.Add("best first");
+        var text = parts.Count == 0 ? "Any quality" : string.Join(" · ", parts);
+        QualityText.Text = char.ToUpperInvariant(text[0]) + text[1..];
     }
 
     /// <summary>The tile's selection overlay (accent border, tint and check) — stronger than the default highlight.</summary>

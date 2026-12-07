@@ -322,6 +322,11 @@ public sealed class MediaRepository(GalleryDatabase database)
     internal static readonly string Clutter =
         $"coalesce(m.UtilityOverride, m.IsScreenshot = 1 OR m.Utility >= {Similarity.UtilityShots.Threshold.ToString(System.Globalization.CultureInfo.InvariantCulture)}, 0) = 1";
 
+    /// <summary><see cref="Similarity.PhotoQuality.Rank"/> in SQL: the level a photo's stars give it, or else its score.</summary>
+    private static readonly string QualityRank = string.Create(System.Globalization.CultureInfo.InvariantCulture,
+        $"CASE WHEN m.Rating >= 3 THEN m.Rating - 2 WHEN m.Rating > 0 THEN -1 WHEN m.Quality >= {Similarity.PhotoQuality.Best} THEN 3 " +
+        $"WHEN m.Quality >= {Similarity.PhotoQuality.Great} THEN 2 WHEN m.Quality >= {Similarity.PhotoQuality.Good} THEN 1 ELSE 0 END");
+
     internal static (string Sql, DynamicParameters Parameters) BuildQuery(MediaFilter f, string columns, bool ordered = true)
     {
         var p = new DynamicParameters();
@@ -363,8 +368,10 @@ public sealed class MediaRepository(GalleryDatabase database)
         }
         if (f.MinQuality is { } quality)
         {
-            sql.Append(" AND m.Quality >= @minQuality");
+            // A photo you've rated goes by its stars, the rest by how good they look.
+            sql.Append(" AND (CASE WHEN m.Rating > 0 THEN m.Rating >= @minStars ELSE m.Quality >= @minQuality END)");
             p.Add("minQuality", quality);
+            p.Add("minStars", Similarity.PhotoQuality.StarsFor(quality));
         }
         if (f.FolderId is { } folderId)
         {
@@ -432,7 +439,7 @@ public sealed class MediaRepository(GalleryDatabase database)
         if (f.Located) sql.Append(" AND m.Latitude IS NOT NULL");
 
         if (ordered)
-            sql.Append(f.Order == MediaOrder.BestLooking ? " ORDER BY m.Quality IS NULL, m.Quality DESC, m.DateTaken DESC, m.Id DESC"
+            sql.Append(f.Order == MediaOrder.BestLooking ? $" ORDER BY {QualityRank} DESC, m.Quality IS NULL, m.Quality DESC, m.DateTaken DESC, m.Id DESC"
                 : f.AlbumId is not null ? " ORDER BY am.SortOrder, m.DateTaken"
                 : f.Order == MediaOrder.Blurriest ? " ORDER BY m.Sharpness, m.DateTaken DESC"
                 : f.Order == MediaOrder.Listed && f.Ids is not null ? " ORDER BY listed.key"

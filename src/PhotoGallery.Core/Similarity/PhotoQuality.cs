@@ -61,6 +61,18 @@ public static class PhotoQuality
         _ => QualityLevel.Any,
     };
 
+    /// <summary>
+    /// The stars a photo you've rated needs to reach a threshold: 3 for good, 4 great, 5 best. A rated photo goes by its
+    /// stars instead of its score, so one or two stars is never good, however good it looks to the model.
+    /// </summary>
+    public static int StarsFor(double threshold) => threshold > Great ? 5 : threshold > Good ? 4 : 3;
+
+    /// <summary>
+    /// How a photo ranks, best first: the level its stars give it when it's rated (5 best, 4 great, 3 good; 1 or 2 below
+    /// every photo not rated), else its score's (<see cref="QualityLevel"/> as a number).
+    /// </summary>
+    public static int Rank(int rating, double? score) => rating > 0 ? (rating >= 3 ? rating - 2 : -1) : (int)LevelOf(score);
+
     /// <summary>768 little-endian floats (the weights, for a unit-length embedding) and the bias.</summary>
     private static (double[], double) Load()
     {

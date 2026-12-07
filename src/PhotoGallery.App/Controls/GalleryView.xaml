@@ -30,35 +30,72 @@
                     <x:String>Photos</x:String>
                     <x:String>Videos</x:String>
                 </ComboBox>
-                <ComboBox x:Name="RatingBox" SelectedIndex="0" MinWidth="110" SelectionChanged="OnFilterChanged">
-                    <x:String>Any rating</x:String>
-                    <x:String>★ 1+</x:String>
-                    <x:String>★ 2+</x:String>
-                    <x:String>★ 3+</x:String>
-                    <x:String>★ 4+</x:String>
-                    <x:String>★ 5</x:String>
-                </ComboBox>
-                <ComboBox x:Name="QualityBox" SelectedIndex="0" MinWidth="130" SelectionChanged="OnFilterChanged"
-                          ToolTipService.ToolTip="How good photos look, judged on this PC by an AI model trained on people's ratings of photos. Good: about the best quarter; great: about one in ten; best: about one in thirty (more of them among newer photos).">
-                    <x:String>Any quality</x:String>
-                    <x:String>Good photos</x:String>
-                    <x:String>Great photos</x:String>
-                    <x:String>Best photos</x:String>
-                </ComboBox>
-                <ToggleButton x:Name="MomentsToggle" Click="OnFilterChanged"
-                              ToolTipService.ToolTip="Only the best of each series of similar photos taken one after another (a burst, the same pose taken again), so you still see several from an event. The number on a photo opens the others.">
+                <!-- How good: the level (your stars, or else the model's score), one per moment, best first, and your stars alone. -->
+                <DropDownButton x:Name="QualityButton" AutomationProperties.AutomationId="QualityButton"
+                                ToolTipService.ToolTip="How good: good, great or best photos, one per moment, best first, your stars">
                     <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8B9;" FontSize="14" />
-                        <TextBlock Text="One per moment" />
+                        <FontIcon Glyph="&#xE734;" FontSize="14" />
+                        <TextBlock x:Name="QualityText" Text="Any quality" MaxWidth="340" TextTrimming="CharacterEllipsis" />
                     </StackPanel>
-                </ToggleButton>
-                <ToggleButton x:Name="BestFirstToggle" Click="OnFilterChanged"
-                              ToolTipService.ToolTip="The best-looking photos first (judged on this PC by an AI model), instead of by date">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8CB;" FontSize="14" />
-                        <TextBlock Text="Best first" />
-                    </StackPanel>
-                </ToggleButton>
+                    <DropDownButton.Flyout>
+                        <Flyout Placement="BottomEdgeAlignedLeft">
+                            <StackPanel Width="340" Spacing="14">
+                                <StackPanel Spacing="4">
+                                    <RadioButtons x:Name="QualityLevels" AutomationProperties.Name="How good" SelectedIndex="0" SelectionChanged="OnFilterChanged">
+                                        <RadioButton AutomationProperties.Name="Any quality">
+                                            <TextBlock Text="Any quality" />
+                                        </RadioButton>
+                                        <RadioButton AutomationProperties.Name="Good photos">
+                                            <StackPanel>
+                                                <TextBlock Text="Good photos" />
+                                                <TextBlock Text="About the best quarter, and ★★★" Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton AutomationProperties.Name="Great photos">
+                                            <StackPanel>
+                                                <TextBlock Text="Great photos" />
+                                                <TextBlock Text="About one in ten, and ★★★★" Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                        <RadioButton AutomationProperties.Name="Best photos">
+                                            <StackPanel>
+                                                <TextBlock Text="Best photos" />
+                                                <TextBlock Text="About one in thirty, and ★★★★★" Style="{StaticResource CaptionTextBlockStyle}"
+                                                           Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                            </StackPanel>
+                                        </RadioButton>
+                                    </RadioButtons>
+                                    <TextBlock TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                               Text="Judged on this PC by an AI model trained on people's ratings of photos (more pass among newer photos). Photos you've rated go by your stars instead: one or two is never good." />
+                                </StackPanel>
+                                <CheckBox x:Name="MomentsToggle" AutomationProperties.AutomationId="MomentsToggle" AutomationProperties.Name="One per moment" Click="OnFilterChanged">
+                                    <StackPanel>
+                                        <TextBlock Text="One per moment" />
+                                        <TextBlock Text="Only the best of each series of similar shots taken one after another (a burst, a pose taken again). The number on a photo opens the others."
+                                                   TextWrapping="Wrap" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </CheckBox>
+                                <CheckBox x:Name="BestFirstToggle" AutomationProperties.AutomationId="BestFirstToggle" AutomationProperties.Name="Best first" Click="OnFilterChanged">
+                                    <StackPanel>
+                                        <TextBlock Text="Best first" />
+                                        <TextBlock Text="The best photos first instead of by date" TextWrapping="Wrap"
+                                                   Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                                    </StackPanel>
+                                </CheckBox>
+                                <ComboBox x:Name="RatingBox" Header="Only photos you've rated" SelectedIndex="0" MinWidth="160" SelectionChanged="OnFilterChanged">
+                                    <x:String>Rated or not</x:String>
+                                    <x:String>★ 1+</x:String>
+                                    <x:String>★ 2+</x:String>
+                                    <x:String>★ 3+</x:String>
+                                    <x:String>★ 4+</x:String>
+                                    <x:String>★ 5</x:String>
+                                </ComboBox>
+                            </StackPanel>
+                        </Flyout>
+                    </DropDownButton.Flyout>
+                </DropDownButton>
                 <ToggleButton x:Name="MotionToggle" Click="OnFilterChanged" ToolTipService.ToolTip="Only Live Photos and motion photos">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Text="◉ Live" />

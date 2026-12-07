@@ -322,6 +322,41 @@ public sealed class SimilarityTests : IDisposable
     }
 
     [Fact]
+    public void A_photo_you_rated_goes_by_its_stars_for_quality_and_best_first()
+    {
+        var loved = Add("loved.jpg"); // ordinary to the model, but five stars
+        var fine = Add("fine.jpg");   // three stars
+        var poor = Add("poor.jpg");   // the model loves it, but one star
+        var great = Add("great.jpg"); // not rated: its score
+        var plain = Add("plain.jpg"); // not rated, ordinary
+        _media.SetQuality([(loved, 4.2), (fine, 4.0), (poor, 6.0), (great, 5.2), (plain, 4.5)]);
+        _media.SetRating([loved], 5);
+        _media.SetRating([fine], 3);
+        _media.SetRating([poor], 1);
+
+        List<long> AtLeast(QualityLevel level) =>
+            [.. _media.Query(MediaFilter.Timeline with { MinQuality = PhotoQuality.Threshold(level) }).Select(m => m.Id).Order()];
+        Assert.Equal([loved, fine, great], AtLeast(QualityLevel.Good));
+        Assert.Equal([loved, great], AtLeast(QualityLevel.Great));
+        Assert.Equal([loved], AtLeast(QualityLevel.Best));
+        Assert.Equal(2, _media.Count(MediaFilter.Timeline with { MinQuality = PhotoQuality.Great }));
+        Assert.Equal((3, 4, 5), (PhotoQuality.StarsFor(PhotoQuality.Good), PhotoQuality.StarsFor(PhotoQuality.Great), PhotoQuality.StarsFor(PhotoQuality.Best)));
+
+        // Best first: by level (stars, or else the score), then by score; one or two stars after every photo not rated.
+        var best = MediaFilter.Timeline with { Order = MediaOrder.BestLooking };
+        var order = _media.Query(best).Select(m => m.Id).ToList();
+        Assert.Equal([loved, great, fine, plain, poor], order);
+        // Keeping your place agrees: each photo, missing, is placed where it was.
+        var all = _media.Query(MediaFilter.Timeline);
+        foreach (var id in order)
+        {
+            var others = _media.Query(best).Where(i => i.Id != id).ToList();
+            Assert.Equal(Math.Min(order.IndexOf(id), others.Count - 1),
+                KeepInView.Find(others, all.Single(i => i.Id == id), KeepInView.Sort.BestLooking, null));
+        }
+    }
+
+    [Fact]
     public void Moments_are_similar_shots_taken_one_after_another_and_never_drift_or_run_long()
     {
         var a = Embedding.Quantize(Direction((0, 1)));
@@ -378,8 +413,9 @@ public sealed class SimilarityTests : IDisposable
         // Stars come first.
         _media.SetRating([third], 4);
         Assert.Equal([(third, 3), (alone, 0), (video, 0)], Shown(oldest));
-        // Only the ones that match the other filters stand for it, but the size counts all of them.
-        Assert.Equal([(second, 3)], Shown(oldest with { MinQuality = PhotoQuality.Great }));
+        // Only the ones that match the other filters stand for it, but the size counts all of them (four stars is great, not best).
+        Assert.Equal([(second, 3)], Shown(oldest with { MinQuality = PhotoQuality.Best }));
+        Assert.Equal([(third, 3)], Shown(oldest with { MinQuality = PhotoQuality.Great }));
         // A moment: all of it, whatever One per moment says.
         Assert.Equal([first, second, third], _media.Query(new MediaFilter { MomentId = first, Order = MediaOrder.Oldest, OnePerMoment = true }).Select(m => m.Id));
         Assert.Equal(3, _media.Count(new MediaFilter { MomentId = first, OnePerMoment = true }));
