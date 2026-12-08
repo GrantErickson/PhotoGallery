@@ -10,6 +10,8 @@ public sealed class MediaMetadata
 {
     public DateTime? Taken { get; set; }
     public DateSource DateSource { get; set; }
+    /// <summary>The name says only the day (<see cref="Taken"/> is noon on it).</summary>
+    public bool DayOnly { get; set; }
     /// <summary>How far the clock that dated it was ahead of UTC (minutes), when the file says.</summary>
     public int? UtcOffset { get; set; }
     public int Width { get; set; }
@@ -49,12 +51,22 @@ public static class MediaMetadataReader
             // Corrupt or unsupported: fall through to the name/mtime date below.
         }
 
-        if (result.Taken is null && FileNameDates.Parse(fileName) is { } fromName && IsPlausible(fromName))
-            (result.Taken, result.DateSource) = (fromName, DateSource.FileName);
+        if (result.Taken is null) FromName(fileName, result);
         else if (result is { Taken: { } taken, UtcOffset: null } && FileNameDates.ParseUtc(fileName) is { } utc)
             result.UtcOffset = OffsetBetween(taken, utc);
         return result;
     }
+
+    /// <summary>The date in the name, if it has one: a moment, or a day alone (noon on it, <see cref="MediaMetadata.DayOnly"/>).</summary>
+    private static void FromName(string fileName, MediaMetadata result)
+    {
+        if (FileNameDates.Parse(fileName) is { } fromName && IsPlausible(fromName))
+            (result.Taken, result.DateSource) = (fromName, DateSource.FileName);
+        else if (FileNameDates.ParseDay(fileName) is { } day && day.ToDateTime(Noon) is var noon && IsPlausible(noon))
+            (result.Taken, result.DateSource, result.DayOnly) = (noon, DateSource.FileName, true);
+    }
+
+    private static readonly TimeOnly Noon = new(12, 0);
 
     /// <summary>
     /// The clock's zone from its time and the real time (a name in UTC): a whole number of quarter hours, else
@@ -71,8 +83,7 @@ public static class MediaMetadataReader
     public static MediaMetadata FromNameOnly(string path)
     {
         var result = new MediaMetadata();
-        if (FileNameDates.Parse(Path.GetFileName(path)) is { } fromName && IsPlausible(fromName))
-            (result.Taken, result.DateSource) = (fromName, DateSource.FileName);
+        FromName(Path.GetFileName(path), result);
         return result;
     }
 

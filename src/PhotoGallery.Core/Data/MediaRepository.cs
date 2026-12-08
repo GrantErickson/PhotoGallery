@@ -5,7 +5,7 @@ using PhotoGallery.Core.Media;
 
 namespace PhotoGallery.Core.Data;
 
-public sealed record IndexedFile(long Id, long FileSize, long FileModified, bool OnlineOnly = false);
+public sealed record IndexedFile(long Id, long FileSize, long FileModified, bool OnlineOnly = false, DateSource DateSource = DateSource.Exif);
 
 public sealed class FolderRow
 {
@@ -40,9 +40,10 @@ public sealed class MediaRepository(GalleryDatabase database)
     public Dictionary<string, IndexedFile> GetIndexState()
     {
         using var db = database.Open();
-        var rows = db.Query<(string Path, long Id, long FileSize, long FileModified, long OnlineOnly)>("SELECT Path, Id, FileSize, FileModified, OnlineOnly FROM Media");
+        var rows = db.Query<(string Path, long Id, long FileSize, long FileModified, long OnlineOnly, long DateSource)>(
+            "SELECT Path, Id, FileSize, FileModified, OnlineOnly, DateSource FROM Media");
         var map = new Dictionary<string, IndexedFile>(StringComparer.OrdinalIgnoreCase);
-        foreach (var r in rows) map[r.Path] = new IndexedFile(r.Id, r.FileSize, r.FileModified, r.OnlineOnly != 0);
+        foreach (var r in rows) map[r.Path] = new IndexedFile(r.Id, r.FileSize, r.FileModified, r.OnlineOnly != 0, (DateSource)r.DateSource);
         return map;
     }
 
@@ -89,7 +90,9 @@ public sealed class MediaRepository(GalleryDatabase database)
 
     /// <summary>
     /// Inserts or updates files by path. Rating, album membership and tags survive a re-index, and so does an estimated
-    /// (or removed) location unless the file now has its own.
+    /// (or removed) location unless the file now has its own. A file with no date of its own keeps an estimated date, and
+    /// otherwise the earliest it was given: changing a file (OneDrive rewrites its time when it's made a favorite there)
+    /// doesn't move it in the timeline.
     /// </summary>
     public void Upsert(SqliteConnection db, SqliteTransaction tx, MediaItem item, string folderPath)
     {
@@ -110,8 +113,16 @@ public sealed class MediaRepository(GalleryDatabase database)
                 PoiId = CASE WHEN excluded.Latitude IS NULL AND Media.LocationSource <> 0
                                OR Media.Latitude IS excluded.Latitude AND Media.Longitude IS excluded.Longitude THEN Media.PoiId END,
                 FolderId = excluded.FolderId, FileName = excluded.FileName, FileSize = excluded.FileSize,
-                FileModified = excluded.FileModified, Kind = excluded.Kind, DateTaken = excluded.DateTaken,
-                UtcOffset = excluded.UtcOffset, DateSource = excluded.DateSource, Width = excluded.Width, Height = excluded.Height,
+                FileModified = excluded.FileModified, Kind = excluded.Kind,
+                -- No date in the file: an estimate stays (until estimated again), and the file's own time never moves later.
+                DateTaken = CASE WHEN excluded.DateSource <> 0 THEN excluded.DateTaken
+                                 WHEN Media.DateSource >= 4 THEN Media.DateTaken
+                                 WHEN Media.DateSource = 0 THEN min(Media.DateTaken, excluded.DateTaken)
+                                 ELSE excluded.DateTaken END,
+                UtcOffset = CASE WHEN excluded.DateSource = 0 AND Media.DateSource >= 4 THEN Media.UtcOffset ELSE excluded.UtcOffset END,
+                DateSource = CASE WHEN excluded.DateSource = 0 AND Media.DateSource >= 4 THEN Media.DateSource ELSE excluded.DateSource END,
+                DateFromId = CASE WHEN excluded.DateSource = 0 AND Media.DateSource >= 4 THEN Media.DateFromId END,
+                Width = excluded.Width, Height = excluded.Height,
                 Orientation = excluded.Orientation, DurationMs = excluded.DurationMs, CameraMake = excluded.CameraMake,
                 CameraModel = excluded.CameraModel,
                 -- The file's GPS wins; without any, an estimated location (or a removed one) stays until it's estimated again.

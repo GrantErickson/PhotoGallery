@@ -21,12 +21,33 @@ public enum MotionSource
     CloudMissing = 4,
 }
 
+/// <summary>Where an item's DateTaken came from.</summary>
 public enum DateSource
 {
+    /// <summary>The file has no date: the earliest its file said (created or last written), never moved later.</summary>
     FileModified = 0,
+    /// <summary>A date in the file's name (a day alone, as in "Wedding 2000-06-01.mp4", is taken at noon).</summary>
     FileName = 1,
     Container = 2,
     Exif = 3,
+    /// <summary>
+    /// Estimated (<see cref="DateEstimator"/>; the file has no date, and nothing is written to it): a copy of a photo
+    /// that has its own date (DateFromId), which it takes.
+    /// </summary>
+    EstimatedFromCopy = 4,
+    /// <summary>Estimated: between the photos numbered before and after it in its folder (DateFromId the nearer).</summary>
+    EstimatedFromNeighbours = 5,
+    /// <summary>Estimated: noon on the day its folder's name says ("2011-09-24").</summary>
+    EstimatedFromFolder = 6,
+}
+
+public static class DateSources
+{
+    /// <summary>Worked out by <see cref="DateEstimator"/>, not read from the file.</summary>
+    public static bool IsEstimate(this DateSource source) => source >= DateSource.EstimatedFromCopy;
+
+    /// <summary>Read from the file itself (its metadata or its name): a date others can be dated from.</summary>
+    public static bool IsOwn(this DateSource source) => source is DateSource.FileName or DateSource.Container or DateSource.Exif;
 }
 
 /// <summary>Where an item's Latitude/Longitude came from.</summary>

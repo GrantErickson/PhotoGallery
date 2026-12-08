@@ -27,7 +27,7 @@ public sealed class RepositoryTests : IDisposable
     }
 
     private MediaItem Add(string relative, MediaKind kind = MediaKind.Photo, DateTime? taken = null, string? contentId = null,
-        long durationMs = 0, bool screenshot = false, long motionLength = 0, string? model = null)
+        long durationMs = 0, bool screenshot = false, long motionLength = 0, string? model = null, DateSource dateSource = DateSource.FileModified)
     {
         var item = new MediaItem
         {
@@ -37,6 +37,7 @@ public sealed class RepositoryTests : IDisposable
             FileModified = 1,
             Kind = kind,
             DateTaken = MediaRepository.ToUnix(taken ?? new DateTime(2020, 1, 1)),
+            DateSource = dateSource,
             ContentId = contentId,
             DurationMs = durationMs,
             IsScreenshot = screenshot,
@@ -71,10 +72,10 @@ public sealed class RepositoryTests : IDisposable
     [Fact]
     public void Reindex_updates_in_place_and_keeps_rating()
     {
-        var item = Add("a.jpg");
+        var item = Add("a.jpg", dateSource: DateSource.Exif);
         _media.SetRating([item.Id], 4);
 
-        var again = Add("a.jpg", taken: new DateTime(2021, 5, 5));
+        var again = Add("a.jpg", taken: new DateTime(2021, 5, 5), dateSource: DateSource.Exif); // the file's own date changed
 
         Assert.Equal(item.Id, again.Id);
         var stored = _media.Get(item.Id)!;

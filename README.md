@@ -12,6 +12,19 @@ works out live in its own database.
 ### Browsing
 - **Timeline** of every photo and video, newest first, with day badges and a year/month jump list that follows the
   scrolling. It stays smooth with 250,000 items.
+- **Photos without a date of their own** (scans, pictures saved from messages or the web, copies with the metadata
+  stripped) go where they belong instead of where their file was copied:
+  - A day in the name counts: *Wedding Rehearsal 2000-06-01.mp4*, *2009-12-12 064.jpg*, a WhatsApp
+    *IMG-20200805-WA0001.jpg* (noon that day, or the file's own time when that's on the day).
+  - Otherwise the file's time, the earlier of when it was created and last written, and it never moves later: changing
+    a file (OneDrive rewrites a photo's time when it's made a favorite there) doesn't send it to the top.
+  - Then, on this PC after photos are compared, a date is estimated from the surest clue there is: a **copy** of a
+    photo that has its date (the same picture and shape, saved again) takes that date and sits next to it; one between
+    its **numbered neighbours** in the folder (IMG_0041 and IMG_0043, or the other half of a Live Photo) goes between
+    them; one in a folder named for a **day** its dated photos were taken goes at noon that day. A year folder
+    (*Camera Roll\2001*) has the last word. Tried on photos with dates, by hiding them: numbered neighbours were within
+    a day 99.6% of the time. Photos that only look alike, and locations, were no guide, so they aren't used.
+  - The viewer's details say where a date came from. Estimates are never written to the files.
 - **Adjustable tiles** (slider or Ctrl+mouse wheel), cropped around faces. Video tiles play a preview in place.
 - **Stars without opening a photo**: right-click a photo (or a selection) › Rate › ★ to ★★★★★ or Clear rating, or
   press 1–5 (0 clears) on the selected photos.

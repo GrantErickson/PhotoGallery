@@ -433,6 +433,12 @@ public sealed class GalleryDatabase
         """
         CREATE TABLE AlbumsToPublish (AlbumId INTEGER PRIMARY KEY);
         """,
+        // v27: dates estimated for files without one (Media.DateEstimator): DateSource 4 from a copy's original, 5 between
+        // numbered neighbours, 6 from the folder's name; DateFromId the photo it came from (the original, or the nearer
+        // neighbour). Never written to files.
+        """
+        ALTER TABLE Media ADD COLUMN DateFromId INTEGER REFERENCES Media(Id) ON DELETE SET NULL;
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

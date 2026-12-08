@@ -213,8 +213,7 @@ public sealed partial class ViewerControl : UserControl
     {
         TitleText.Text = item.FileName;
         SubtitleText.Text = $"{_index + 1:N0} of {_items.Count:N0}";
-        TakenText.Text = item.TakenLocal.ToString("dddd, MMMM d, yyyy  h:mm tt", CultureInfo.CurrentCulture) +
-                         (item.DateSource == DateSource.FileModified ? "  (file date)" : "");
+        TakenText.Text = item.TakenLocal.ToString("dddd, MMMM d, yyyy  h:mm tt", CultureInfo.CurrentCulture) + DateNote(item);
         FileText.Text = $"{Format.FileSize(item.FileSize)}" + (item.Width > 0 ? $" · {item.Width:N0} × {item.Height:N0}" : "") +
                         (item.Kind == MediaKind.Video && item.DurationMs > 0 ? $" · {Format.Duration(item.DurationMs)}" : "") +
                         (item.Kind == MediaKind.Video && S.Compressions.Get(item.Id) is { State: CompressionState.Compressed, OriginalSize: { } was }
@@ -1113,6 +1112,20 @@ public sealed partial class ViewerControl : UserControl
     }
 
     /// <summary>An estimated location: how close it should be, and when the photo it came from was taken; or that it was removed.</summary>
+    /// <summary>Where the date came from, when it isn't the file's own.</summary>
+    private static string DateNote(MediaItem item)
+    {
+        var from = item.DateFromId is { } id ? S.Media.Get(id)?.FileName : null;
+        return item.DateSource switch
+        {
+            DateSource.FileModified => "  (the file's date: it has none of its own)",
+            DateSource.EstimatedFromCopy => from is null ? "  (estimated: a copy of a photo with its date)" : $"  (estimated: a copy of {from}, which has its date)",
+            DateSource.EstimatedFromNeighbours => from is null ? "  (estimated: between the photos numbered next to it)" : $"  (estimated: between the photos numbered next to it, like {from})",
+            DateSource.EstimatedFromFolder => "  (estimated: the day its folder is named for)",
+            _ => "",
+        };
+    }
+
     private void ShowEstimate(MediaItem item)
     {
         var estimated = item.LocationSource == LocationSource.Estimated;

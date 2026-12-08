@@ -35,6 +35,8 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
     private (sbyte[][] Records, sbyte[][] Memories)? _utilityDescriptions;
     /// <summary>Moments are grouped again after the app starts and once new embeddings are in.</summary>
     private bool _momentsStale = true;
+    /// <summary>Files without a date of their own are dated again after the app starts and once new embeddings are in.</summary>
+    private bool _datesStale = true;
 
     public event Action? StateChanged;
 
@@ -146,11 +148,13 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
             var backlog = services.Embeddings.GetBacklog(Batch * 8);
             if (backlog.Count == 0)
             {
-                // Both, then views re-query once if either changed what they show.
+                // All of them, then views re-query once if any changed what they show. Dates first: moments go by them.
                 var utility = await ScoreUtilityAsync(index);
                 var quality = await ScoreQualityAsync(index);
+                var dates = await EstimateDatesAsync(index);
+                if (dates) _momentsStale = true;
                 var moments = await FindMomentsAsync(index);
-                if (utility || quality || moments) services.Indexing.RaiseLibraryChanged();
+                if (utility || quality || dates || moments) services.Indexing.RaiseLibraryChanged();
                 IsWorking = false;
                 StateChanged?.Invoke();
                 // Keep the model loaded a while for searches, then give the graphics card its memory back.
@@ -173,7 +177,7 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
                     for (var k = 0; k < readable.Count; k++)
                         if (vectors[k] is { } v) results[readable[k]].Item2 = Embedding.Quantize(v);
                     services.Embeddings.Save(results);
-                    _momentsStale = true;
+                    _momentsStale = _datesStale = true;
                     foreach (var (id, vector) in results)
                         if (vector is not null) index.Add(id, vector);
                     _lastUse = DateTime.UtcNow;
@@ -275,6 +279,28 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
         catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TimeoutException or System.ComponentModel.Win32Exception)
         {
             Log.Error("Scoring photo quality failed", ex);
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Dates the photos and videos that have no date of their own (<see cref="Core.Media.DateEstimator"/>) after the app
+    /// starts and when there are new embeddings: a few seconds for the whole library. True if any date changed.
+    /// </summary>
+    private async Task<bool> EstimateDatesAsync(SimilarityIndex index)
+    {
+        if (!_datesStale) return false;
+        _datesStale = false;
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var changed = await Task.Run(() => services.Dates.EstimateAll(index));
+            if (changed > 0) Log.Info($"Dated {changed:N0} photos and videos that have no date of their own, in {clock.ElapsedMilliseconds:N0} ms");
+            return changed > 0;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Log.Error("Dating photos without a date failed", ex);
             return false;
         }
     }

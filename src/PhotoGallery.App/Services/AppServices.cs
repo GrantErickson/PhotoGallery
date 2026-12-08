@@ -28,6 +28,7 @@ public sealed class AppServices
         Places = new PlaceRepository(Database);
         Pois = new PoiRepository(Database);
         Locations = new LocationRepository(Database);
+        Dates = new DateRepository(Database);
         PlaceNames = new PlaceNameService(this);
         PlaceSearch = new PlaceSearchService(this);
         Faces = new Imaging.FaceCropper(Path.Combine(Paths.Root, "faces"));
@@ -106,6 +107,8 @@ public sealed class AppServices
     public PoiService PlacesOnline { get; }
     /// <summary>Approximate locations (from photos taken around the same time) and tracks.</summary>
     public LocationRepository Locations { get; }
+    /// <summary>Dates for photos without one of their own (from a copy's original, numbered neighbours, a folder's name).</summary>
+    public DateRepository Dates { get; }
     /// <summary>Other computers on the network opening this library (when turned on in Settings).</summary>
     public RemoteAccessService Remote { get; }
     public PlaceNameService PlaceNames { get; }

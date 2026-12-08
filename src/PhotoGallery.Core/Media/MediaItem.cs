@@ -15,6 +15,8 @@ public sealed class MediaItem
     /// <summary>How far that clock was ahead of UTC, in minutes, when the file says (−420 for Pacific summer time).</summary>
     public int? UtcOffset { get; set; }
     public DateSource DateSource { get; set; }
+    /// <summary>The photo an estimated date was taken from (a copy's original, or the nearer numbered neighbour).</summary>
+    public long? DateFromId { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
     public int Orientation { get; set; }

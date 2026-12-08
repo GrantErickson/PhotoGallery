@@ -31,6 +31,13 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
     public const int MetadataVersion = 3;
     private const string MetadataVersionKey = "MetadataVersion";
 
+    /// <summary>
+    /// Bump when the rules for files without a date of their own change; those are then re-read once (1: a day alone in
+    /// the name, the earlier of the file's created and written times, and never later than before).
+    /// </summary>
+    public const int UndatedVersion = 1;
+    private const string UndatedVersionKey = "UndatedVersion";
+
     /// <summary>Raised (from the writer thread) with the ids of files whose content changed, so caches can drop them.</summary>
     public event Action<IReadOnlyList<long>>? ItemsChanged;
 
@@ -41,8 +48,10 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
         // Only older: a copy of the app from before a bump (one installed, another being worked on) leaves it be.
         var rereadAll = !(int.TryParse(media.GetSyncValue(MetadataVersionKey), System.Globalization.CultureInfo.InvariantCulture, out var stored)
                           && stored >= MetadataVersion);
+        var rereadUndated = !(int.TryParse(media.GetSyncValue(UndatedVersionKey), System.Globalization.CultureInfo.InvariantCulture, out stored)
+                              && stored >= UndatedVersion);
         var seen = new HashSet<long>();
-        var work = new List<(string Path, string Root, long Size, long Modified, MediaKind Kind, bool IsNew, bool FileChanged, bool OnlineOnly)>();
+        var work = new List<(string Path, string Root, FoundFile File, bool IsNew, bool FileChanged)>();
         var found = 0;
 
         var reportClock = Stopwatch.StartNew();
@@ -73,12 +82,13 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
                     var fileChanged = known.FileSize != file.Size || known.FileModified != file.Modified;
                     // A placeholder that has since been downloaded gets its real metadata read now.
                     var nowLocal = known.OnlineOnly && !file.OnlineOnly;
-                    if (!rereadAll && !fileChanged && !nowLocal) continue;
-                    work.Add((file.Path, root, file.Size, file.Modified, file.Kind, false, fileChanged, file.OnlineOnly));
+                    var undated = rereadUndated && (known.DateSource == DateSource.FileModified || known.DateSource.IsEstimate());
+                    if (!rereadAll && !fileChanged && !nowLocal && !undated) continue;
+                    work.Add((file.Path, root, file, false, fileChanged));
                 }
                 else
                 {
-                    work.Add((file.Path, root, file.Size, file.Modified, file.Kind, true, true, file.OnlineOnly));
+                    work.Add((file.Path, root, file, true, true));
                 }
                 Report(IndexPhase.Scanning, 0, 0, file.Path);
             }
@@ -133,7 +143,7 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
             await Parallel.ForEachAsync(work, new ParallelOptions { CancellationToken = ct, MaxDegreeOfParallelism = Environment.ProcessorCount },
                 async (file, token) =>
                 {
-                    var item = BuildItem(file.Path, file.Size, file.Modified, file.Kind, file.OnlineOnly);
+                    var item = BuildItem(file.Path, file.File.Size, file.File.Modified, file.File.Kind, file.File.OnlineOnly, createdTicks: file.File.Created);
                     await channel.Writer.WriteAsync((item, file.Root, file.IsNew, file.FileChanged), token);
                     var done = Interlocked.Increment(ref processed);
                     Report(IndexPhase.Reading, done, 0, file.Path);
@@ -158,6 +168,8 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
             media.RecomputeMotion();
         if (rereadAll && scannedRoots.Count > 0)
             media.SetSyncValue(MetadataVersionKey, MetadataVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        if (rereadUndated && scannedRoots.Count > 0)
+            media.SetSyncValue(UndatedVersionKey, UndatedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));
 
         var result = new IndexResult(found, added, updated, missing.Count, found - work.Count, clock.Elapsed);
         progress?.Report(new IndexProgress(IndexPhase.Done, found, work.Count, processed, missing.Count, null));
@@ -169,7 +181,7 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
     {
         if (!MediaFormats.TryGetKind(path, out var kind) || !File.Exists(path)) return null;
         var info = new FileInfo(path);
-        var item = BuildItem(path, info.Length, info.LastWriteTimeUtc.Ticks, kind, CloudFiles.IsOnlineOnly(info.Attributes));
+        var item = BuildItem(path, info.Length, info.LastWriteTimeUtc.Ticks, kind, CloudFiles.IsOnlineOnly(info.Attributes), createdTicks: info.CreationTimeUtc.Ticks);
         using var db = database.Open();
         using var tx = db.BeginTransaction();
         var folder = Path.GetDirectoryName(path)!;
@@ -180,11 +192,19 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
     }
 
     /// <param name="contentPath">Where to read the content from instead (a compressed copy about to take the file's place).</param>
-    internal static MediaItem BuildItem(string path, long size, long modifiedTicks, MediaKind kind, bool onlineOnly = false, string? contentPath = null)
+    /// <param name="createdTicks">When the file was created (UTC ticks), if known: a file without a date goes by the earlier of the two.</param>
+    internal static MediaItem BuildItem(string path, long size, long modifiedTicks, MediaKind kind, bool onlineOnly = false, string? contentPath = null,
+        long? createdTicks = null)
     {
         // Never read a cloud-only placeholder: that would make OneDrive download the whole file.
         var md = onlineOnly ? MediaMetadataReader.FromNameOnly(path) : MediaMetadataReader.Read(contentPath ?? path, kind, Path.GetFileName(path));
-        var taken = md.Taken ?? new DateTime(modifiedTicks, DateTimeKind.Utc).ToLocalTime();
+        // Copying a file gives it a new creation time and keeps the written one; changing it does the opposite (OneDrive
+        // rewrites the written time when a photo is made a favorite there): the earlier is the nearer to when it was taken.
+        var earliest = createdTicks is { } created && created > 0 && created < modifiedTicks ? created : modifiedTicks;
+        var fileTime = new DateTime(earliest, DateTimeKind.Utc).ToLocalTime();
+        var taken = md.Taken ?? fileTime;
+        // A name with only the day: the file's own time when that's on the day, else noon.
+        if (md.DayOnly && DateOnly.FromDateTime(fileTime) == DateOnly.FromDateTime(taken)) taken = fileTime;
         return new MediaItem
         {
             Path = path,
@@ -241,7 +261,7 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
     private static bool IsUnder(string path, string root) =>
         path.Length > root.Length && path.StartsWith(root, StringComparison.OrdinalIgnoreCase) && path[root.Length] == Path.DirectorySeparatorChar;
 
-    internal readonly record struct FoundFile(string Path, long Size, long Modified, MediaKind Kind, bool OnlineOnly);
+    internal readonly record struct FoundFile(string Path, long Size, long Modified, MediaKind Kind, bool OnlineOnly, long Created);
 
     internal static IEnumerable<FoundFile> EnumerateMedia(string root)
     {
@@ -257,7 +277,7 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
                 var name = e.FileName;
                 var dot = name.LastIndexOf('.');
                 if (dot < 0 || !MediaFormats.TryGetKind(name[dot..].ToString(), out var kind)) return null;
-                return new FoundFile(e.ToFullPath(), e.Length, e.LastWriteTimeUtc.UtcTicks, kind, CloudFiles.IsOnlineOnly(e.Attributes));
+                return new FoundFile(e.ToFullPath(), e.Length, e.LastWriteTimeUtc.UtcTicks, kind, CloudFiles.IsOnlineOnly(e.Attributes), e.CreationTimeUtc.UtcTicks);
             }, options)
         {
             ShouldIncludePredicate = (ref FileSystemEntry e) => !e.IsDirectory,
