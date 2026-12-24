@@ -108,22 +108,29 @@ public sealed class CityIndex
 
     public City? Nearest(double latitude, double longitude)
     {
-        int row = (int)Math.Floor(latitude), column = (int)Math.Floor(longitude);
         City? best = null;
         var bestDistance = MaxDistanceMeters;
+        foreach (var city in Around(latitude, longitude))
+        {
+            var d = Geo.Haversine(latitude, longitude, city.Latitude, city.Longitude);
+            if (d < bestDistance) (best, bestDistance) = (city, d);
+        }
+        return best;
+    }
+
+    /// <summary>The towns in the point's one-degree cell and the eight around it: every town within about 55 km, and more.</summary>
+    internal IEnumerable<City> Around(double latitude, double longitude)
+    {
+        int row = (int)Math.Floor(latitude), column = (int)Math.Floor(longitude);
         for (var dy = -1; dy <= 1; dy++)
             for (var dx = -1; dx <= 1; dx++)
             {
                 var c = column + dx;
                 if (c < -180) c += 360;
                 else if (c >= 180) c -= 360;
-                if (!_cells.TryGetValue((row + dy, c), out var cell)) continue;
-                foreach (var city in cell)
-                {
-                    var d = Geo.Haversine(latitude, longitude, city.Latitude, city.Longitude);
-                    if (d < bestDistance) (best, bestDistance) = (city, d);
-                }
+                if (_cells.TryGetValue((row + dy, c), out var cell))
+                    foreach (var city in cell)
+                        yield return city;
             }
-        return best;
     }
 }

@@ -127,16 +127,15 @@ public sealed class RemoteAccessService(AppServices services) : IRemoteLibrary
 
     public async Task<(List<long> Ids, bool Pictures)> SearchAsync(string text, bool exact, CancellationToken ct)
     {
-        if (!exact)
+        try
         {
-            try
-            {
-                return await services.Similar.SearchAsync(text, ct);
-            }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TimeoutException or System.ComponentModel.Win32Exception)
-            {
-                Log.Error($"Remote search for \"{text}\" couldn't match pictures", ex);
-            }
+            var results = await services.Search.SearchAsync(text, exact, ct);
+            return (results.Ids, results.Pictures);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TimeoutException or
+                                       System.ComponentModel.Win32Exception or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Log.Error($"Remote search for \"{text}\" couldn't match pictures", ex);
         }
         return (await Task.Run(() => services.Media.SearchWords(text), ct), false);
     }

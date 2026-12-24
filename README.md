@@ -87,9 +87,31 @@ works out live in its own database.
 - **One search box** in the title bar (Ctrl+E). Best matches come first. That means photos that *look like* what you
   typed ("birthday cake", "dog on the beach") together with photos whose names, folders, tags, people, places,
   cameras, text or speech contain the words.
+- **People, places and dates in a search are looked up first.** "megan in germany wearing a coat" finds the photos of
+  Megan taken in Germany, then puts them in order by how much they look like "wearing a coat". It shows the closest
+  ones, and every one whose name, folder, tags, text or speech has those words. The heading says what it understood
+  ("Photos of Megan in Germany, matching “wearing a coat”"). A search that names nothing works as before.
+  - **People** by their whole name, or a first name ("Megan" is Megan; with no one called just that, it's everyone
+    with that first name). "megan and emily" is photos with both of them; "megan or emily" is photos with either.
+  - **Places**: countries ("Germany", "the UK", "USA"), US states and Canadian provinces ("Oregon", "British
+    Columbia"), towns ("Cannon Beach", "Spokane, WA", "Paris France", and OneDrive's place names), your places ("at
+    home") and folders named after a place ("Germany 2015"). Photos are placed by where they were taken, so a photo
+    OneDrive gave no place name is still in its town, state and country. "in paris or rome" and "in paris and rome"
+    are both photos from either.
+  - A town or place of yours with a one-word name counts only after "in", "at", "near", "around", "from" or "to",
+    because so many are everyday words too ("Sunset", "Home"). The same goes for countries like Turkey and Chad. So
+    "megan in spokane" is Spokane, but "turkey dinner" is a plain search.
+  - **Dates**: "2019", "june 2019", "2015-2018", "between 2015 and 2018", "since 2020", "before 2010".
+  - **Videos**: "kenya videos", "videos of megan". Faces aren't found in videos, so "videos of megan" is the videos
+    taken within 10 minutes of a photo of Megan, or with "Megan" in their name, folder or speech.
+  - Put a word in quotes to search for it as a word, not a name.
+  - OpenStreetMap's place names (a park, a restaurant) aren't looked up this way. They tell where a photo was taken
+    *from*, not what's in it, so they're searched as words.
+  - With **Exact words**, the words left over must be in the photo's name, folder, tags, text or speech.
 - **Exact words** narrows the results to direct word matches.
 - **Sort** best match / newest / oldest / best looking. When sorted by date, **group** by day, month or year.
-- **Recent searches** and suggestions (people, places, tags) as you type.
+- **Recent searches** and suggestions (people, places, tags) as you type. A name you've started after other words is
+  finished for you ("megan in ger" → "megan in Germany").
 - A new search started from the results keeps your sort, grouping and filters. **Clear search** (or Esc) takes you
   back to where you started.
 

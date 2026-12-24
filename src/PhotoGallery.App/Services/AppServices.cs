@@ -51,6 +51,7 @@ public sealed class AppServices
         PhotoText = new PhotoTextService(this);
         Sharpness = new SharpnessService(this);
         Similar = new EmbeddingService(this);
+        Search = new SearchService(this);
         PlacesOnline = new PoiService(this);
         Compressions = new CompressionRepository(Database);
         Compression = new CompressionService(this);
@@ -101,6 +102,8 @@ public sealed class AppServices
     public EmbeddingRepository Embeddings { get; }
     /// <summary>Similar photos and searching by description (CLIP).</summary>
     public EmbeddingService Similar { get; }
+    /// <summary>Searching: the people, places and dates a search names, and what the rest of its words look like.</summary>
+    public SearchService Search { get; }
     public PlaceRepository Places { get; }
     /// <summary>Named places from OpenStreetMap (parks, schools, restaurants…) and which photos were taken at them.</summary>
     public PoiRepository Pois { get; }

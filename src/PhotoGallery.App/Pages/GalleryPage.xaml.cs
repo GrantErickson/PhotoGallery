@@ -220,7 +220,7 @@ public sealed partial class GalleryPage : Page
     // ---------- Search results ----------
 
     private bool _choosing;
-    private (string Text, bool Exact, List<long> Ids, bool Pictures)? _found;
+    private (string Text, bool Exact, List<long> Ids, bool Pictures, Core.Search.SearchQuery? Query)? _found;
     private int _searchVersion;
 
     private void OnExactClick(object sender, Microsoft.UI.Xaml.RoutedEventArgs e) => SearchChoiceChanged();
@@ -234,8 +234,9 @@ public sealed partial class GalleryPage : Page
     }
 
     /// <summary>
-    /// Best matches (what's in the picture as well as the words) or exact words only, then sorted by match, date or how
-    /// good they look, and grouped by day, month or year when sorted by date.
+    /// The people, places and dates the words name narrow it down (see <see cref="Services.SearchService"/>); then best
+    /// matches (what's in the picture as well as the words) or exact words only, sorted by match, date or how good they
+    /// look, and grouped by day, month or year when sorted by date.
     /// </summary>
     /// <param name="keepInView">The choices changed: keep the selected photo (or the one in view) in view.</param>
     private async Task RunSearchAsync(string text, bool keepInView = false)
@@ -250,16 +251,15 @@ public sealed partial class GalleryPage : Page
             SearchBusy.IsActive = true;
             try
             {
-                var (ids, pictures) = exact
-                    ? (await Task.Run(() => App.Services.Media.SearchWords(text)), false)
-                    : await App.Services.Similar.SearchAsync(text);
-                found = (text, exact, ids, pictures);
+                var results = await App.Services.Search.SearchAsync(text, exact);
+                found = (text, exact, results.Ids, results.Pictures, results.Query);
             }
-            catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TimeoutException or System.ComponentModel.Win32Exception)
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or InvalidDataException or TimeoutException or
+                                           System.ComponentModel.Win32Exception or Microsoft.Data.Sqlite.SqliteException)
             {
                 PhotoGallery.Core.Log.Error($"Searching for \"{text}\" failed", ex);
                 App.MainWindow.ShowStatus($"Couldn't match pictures ({ex.Message}); showing exact words.");
-                found = (text, exact, await Task.Run(() => App.Services.Media.SearchWords(text)), false);
+                found = (text, exact, await Task.Run(() => App.Services.Media.SearchWords(text)), false, null);
             }
             finally
             {
@@ -269,14 +269,32 @@ public sealed partial class GalleryPage : Page
             _found = found;
         }
 
-        SubtitleText.Text = exact
-            ? "Exact words in names, folders, tags, people, places, cameras, text in photos and what's said in videos"
-            : found.Pictures
-                ? "Best matches: what's in the picture, and the words in names, tags, people, places and text"
-                : "Words in names, tags, people, places and text (matching pictures starts once the AI model is ready; see Settings)";
-        Gallery.EmptyMessage = exact
-            ? "No exact matches here. Turn off “Exact words” for photos that look like it, or loosen the filters."
-            : "No matches here. Try loosening the filters.";
+        if (found.Query is { Narrows: true } query)
+        {
+            // "Photos of Megan in Germany, matching “wearing a coat”"
+            var rest = query.Rest.Length == 0 ? ""
+                : exact ? $", with the words “{query.Rest}”"
+                : found.Pictures ? $", matching “{query.Rest}”"
+                : $", with the words “{query.Rest}” (matching pictures starts once the AI model is ready; see Settings)";
+            SubtitleText.Text = query.Summary + rest;
+            var summary = char.ToLower(query.Summary[0], System.Globalization.CultureInfo.CurrentCulture) + query.Summary[1..];
+            Gallery.EmptyMessage = query.Rest.Length == 0
+                ? $"No {summary} here. Try fewer names, or loosen the filters."
+                : exact
+                    ? $"No {summary} with these words here. Turn off “Exact words” for photos that look like it, or loosen the filters."
+                    : $"No {summary} like it here. Try fewer words, or loosen the filters.";
+        }
+        else
+        {
+            SubtitleText.Text = exact
+                ? "Exact words in names, folders, tags, people, places, cameras, text in photos and what's said in videos"
+                : found.Pictures
+                    ? "Best matches: what's in the picture, and the words in names, tags, people, places and text"
+                    : "Words in names, tags, people, places and text (matching pictures starts once the AI model is ready; see Settings)";
+            Gallery.EmptyMessage = exact
+                ? "No exact matches here. Turn off “Exact words” for photos that look like it, or loosen the filters."
+                : "No matches here. Try loosening the filters.";
+        }
         Gallery.GroupMode = !byDate ? GroupMode.None : GroupBox.SelectedIndex switch { 1 => GroupMode.Day, 2 => GroupMode.Month, 3 => GroupMode.Year, _ => GroupMode.None };
         Gallery.SetBaseFilter(new MediaFilter { Ids = found.Ids, Order = order, IncludeScreenshots = true }, keepInView);
     }

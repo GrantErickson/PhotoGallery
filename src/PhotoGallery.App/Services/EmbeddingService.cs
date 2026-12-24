@@ -1,5 +1,6 @@
 using System.Globalization;
 using PhotoGallery.Core;
+using PhotoGallery.Core.Search;
 using PhotoGallery.Core.Similarity;
 
 namespace PhotoGallery.App.Services;
@@ -113,7 +114,22 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
         return (scores.OrderByDescending(s => s.Value).Select(s => s.Key).ToList(), true);
     }
 
-    private EmbedderClient Embedder => _embedder ??= new EmbedderClient(ModelPath("vision_model_fp16.onnx"), ModelPath("text_model_fp16.onnx"));
+    /// <summary>
+    /// Of <paramref name="among"/> (what a search's names found), the photos that look most like the words, best first,
+    /// with those that have the words themselves (<paramref name="withWords"/>) wherever they look
+    /// (<see cref="SearchRanking"/>). Null while the model isn't ready.
+    /// </summary>
+    public async Task<List<long>?> RankAsync(string text, IReadOnlyCollection<long> among, IReadOnlyList<long> withWords, CancellationToken ct = default)
+    {
+        if (!ModelsReady || !IsInstalled) return null;
+        _tokenizer ??= ClipTokenizer.Load(ModelPath("vocab.json"), ModelPath("merges.txt"));
+        var query = Embedding.Quantize(await Embedder.EmbedTextAsync(_tokenizer.Encode(text), ct));
+        _lastUse = DateTime.UtcNow;
+        var index = await IndexAsync();
+        return await Task.Run(() => SearchRanking.Rank(among, id => index.SimilarityOf(query, id), withWords), ct);
+    }
+
+    private EmbedderClient Embedder => _embedder ??=new EmbedderClient(ModelPath("vision_model_fp16.onnx"), ModelPath("text_model_fp16.onnx"));
 
     private async Task<SimilarityIndex> IndexAsync()
     {

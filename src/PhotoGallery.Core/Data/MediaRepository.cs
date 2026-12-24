@@ -524,6 +524,23 @@ public sealed class MediaRepository(GalleryDatabase database)
             $"SELECT m.Id, m.Latitude, m.Longitude, m.LocationSource = 1 FROM Media m WHERE m.Latitude IS NOT NULL AND m.Longitude IS NOT NULL AND m.IsHidden = 0 AND NOT {Clutter}").AsList();
     }
 
+    /// <summary>Where every photo and video with a location was taken (their own or an estimated one), screenshots and utility shots too.</summary>
+    public List<(long Id, double Latitude, double Longitude)> GetLocations()
+    {
+        using var db = database.Open();
+        return db.Query<(long, double, double)>(
+            "SELECT Id, Latitude, Longitude FROM Media WHERE Latitude IS NOT NULL AND Longitude IS NOT NULL AND IsHidden = 0").AsList();
+    }
+
+    /// <summary>These items, newest first.</summary>
+    public List<long> NewestFirst(IEnumerable<long> ids)
+    {
+        using var db = database.Open();
+        return db.Query<long>(
+            "SELECT m.Id FROM json_each(@ids) listed CROSS JOIN Media m ON m.Id = listed.value WHERE m.IsHidden = 0 ORDER BY m.DateTaken DESC, m.Id DESC",
+            new { ids = System.Text.Json.JsonSerializer.Serialize(ids) }).AsList();
+    }
+
     public void SetRating(IEnumerable<long> ids, int rating)
     {
         using var db = database.Open();

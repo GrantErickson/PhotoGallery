@@ -387,9 +387,10 @@ public sealed partial class MainWindow : Window
         else Search(text);
     }
 
-    /// <summary>Recent searches as soon as the box is clicked into.</summary>
+    /// <summary>Recent searches as soon as the box is clicked into (and the people and places searches know get ready).</summary>
     private void OnSearchBoxGotFocus(object sender, RoutedEventArgs e)
     {
+        App.Services.Search.Prepare();
         if (SearchBox.Text.Length > 0 || App.Services.Settings.RecentSearches.Count == 0) return;
         SearchBox.ItemsSource = SearchSuggestion.For("", App.Services);
         SearchBox.IsSuggestionListOpen = true;
