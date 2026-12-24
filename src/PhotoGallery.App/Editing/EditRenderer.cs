@@ -108,13 +108,24 @@ public static class EditRenderer
         return (target.GetPixelBytes(), width);
     }
 
-    /// <summary>Renders the edited image into a SoftwareBitmap (BGRA8 premultiplied, ready for SoftwareBitmapSource).</summary>
-    public static async Task<SoftwareBitmap> RenderAsync(CanvasBitmap source, EditOperations ops)
+    /// <summary>
+    /// Renders the edited image into a SoftwareBitmap (BGRA8 premultiplied, ready for SoftwareBitmapSource), scaled
+    /// down so its longest side is at most <paramref name="maxSize"/> (0 = as it is).
+    /// </summary>
+    public static async Task<SoftwareBitmap> RenderAsync(CanvasBitmap source, EditOperations ops, int maxSize = 0)
     {
         var (image, size) = Apply(source, ops);
-        using var target = new CanvasRenderTarget(Device, (float)size.Width, (float)size.Height, 96);
+        var scale = maxSize > 0 ? Math.Min(1, maxSize / Math.Max(size.Width, size.Height)) : 1;
+        var width = Math.Max(1, Math.Round(size.Width * scale));
+        var height = Math.Max(1, Math.Round(size.Height * scale));
+        using var target = new CanvasRenderTarget(Device, (float)width, (float)height, 96);
         using (var session = target.CreateDrawingSession())
-            session.DrawImage(image);
+        {
+            if (scale < 1)
+                session.DrawImage(image, new Rect(0, 0, width, height), new Rect(0, 0, size.Width, size.Height), 1, CanvasImageInterpolation.HighQualityCubic);
+            else
+                session.DrawImage(image);
+        }
         return await SoftwareBitmap.CreateCopyFromSurfaceAsync(target, BitmapAlphaMode.Premultiplied);
     }
 
@@ -137,15 +148,17 @@ public static class EditRenderer
     };
 
     /// <summary>
-    /// Renders the edited photo at full resolution into <paramref name="destination"/>, in the format its extension
-    /// names, copying date taken, camera and GPS from the original. Orientation is baked into the pixels.
+    /// Renders the edited photo into <paramref name="destination"/>, in the format its extension names, copying date
+    /// taken, camera and GPS from the original. Orientation is baked into the pixels. It's full size, or with
+    /// <paramref name="maxSize"/> no more than that many pixels on its longest side.
     /// </summary>
     public static async Task WriteFileAsync(string sourcePath, EditOperations ops, string destination, DateTime? taken,
-        (double Latitude, double Longitude)? location = null)
+        (double Latitude, double Longitude)? location = null, int maxSize = 0)
     {
         var metadata = await ReadMetadataAsync(sourcePath);
-        using var source = await LoadAsync(sourcePath, 0);
-        using var bitmap = await RenderAsync(source, ops);
+        // A cropped photo is decoded whole and made smaller afterwards: decoded small, the crop would come out smaller still.
+        using var source = await LoadAsync(sourcePath, ops.Crop is { IsFull: false } ? 0 : maxSize);
+        using var bitmap = await RenderAsync(source, ops, maxSize);
         await SaveBitmapAsync(bitmap, destination, taken, location, metadata);
     }
 

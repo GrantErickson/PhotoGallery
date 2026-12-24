@@ -37,6 +37,7 @@ public sealed partial class GalleryView : UserControl
     public GalleryView()
     {
         InitializeComponent();
+        Emailing.AddMenuItems(EmailMenu.Items, SelectedIds);
         SizeSlider.Value = S.Settings.TileSize;
         _initialized = true;
         Loaded += OnLoaded;
@@ -1186,6 +1187,7 @@ public sealed partial class GalleryView : UserControl
         var copy = MenuItem(ids.Count == 1 ? "Copy" : $"Copy {ids.Count:N0}", Symbol.Copy, () => _ = Clipboard.CopyAsync(ids));
         copy.KeyboardAcceleratorTextOverride = "Ctrl+C";
         menu.Items.Add(copy);
+        menu.Items.Add(Emailing.SubMenu(() => ids));
         var copyPaths = MenuItem(ids.Count == 1 ? "Copy path" : $"Copy {ids.Count:N0} paths", Symbol.Link, () => CopyPaths(ids));
         copyPaths.KeyboardAcceleratorTextOverride = "Ctrl+Shift+C";
         menu.Items.Add(copyPaths);

@@ -42,6 +42,8 @@ public sealed partial class ViewerControl : UserControl
     public ViewerControl()
     {
         InitializeComponent();
+        Emailing.AddMenuItems(EmailMenu.Items, Shown);
+        Emailing.AddMenuItems(EmailSubMenu.Items, Shown);
         Player.SetMediaPlayer(_player);
         _player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
@@ -1048,6 +1050,9 @@ public sealed partial class ViewerControl : UserControl
     {
         if (_current is not null) Clipboard.CopyPaths([_current.Path]);
     }
+
+    /// <summary>The item shown, for Email (none while nothing is).</summary>
+    private IReadOnlyList<long> Shown() => _current is { } item ? [item.Id] : [];
 
     private async void OnPhotoDragStarting(UIElement sender, DragStartingEventArgs args)
     {

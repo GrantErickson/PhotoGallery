@@ -37,10 +37,11 @@ public static class Handoff
 
     /// <summary>
     /// The files for these items: their own, or JPEGs made from them. Items that can't be read (gone, or no codec) are
-    /// left out and counted. <paramref name="progress"/> hears how many are done whenever a JPEG has to be made.
+    /// left out and counted. <paramref name="progress"/> hears how many are done whenever a JPEG has to be made. With
+    /// <paramref name="maxSize"/>, photos bigger than that (on their longest side) go as smaller JPEGs; videos go as they are.
     /// </summary>
     public static async Task<(List<string> Files, int Failed)> FilesAsync(IReadOnlyList<MediaItem> items, IProgress<int>? progress = null,
-        CancellationToken ct = default)
+        CancellationToken ct = default, int maxSize = 0)
     {
         var files = new List<string>(items.Count);
         var failed = 0;
@@ -49,7 +50,7 @@ public static class Handoff
             ct.ThrowIfCancellationRequested();
             try
             {
-                files.Add(await FileAsync(items[i], () => progress?.Report(i), ct));
+                files.Add(await FileAsync(items[i], () => progress?.Report(i), ct, maxSize));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -61,15 +62,20 @@ public static class Handoff
     }
 
     /// <summary>The file to hand over for an item. A JPEG made for it is kept, and used again until the photo or its edits change.</summary>
-    private static async Task<string> FileAsync(MediaItem item, Action making, CancellationToken ct)
+    private static async Task<string> FileAsync(MediaItem item, Action making, CancellationToken ct, int maxSize)
     {
         if (!File.Exists(item.Path)) throw new FileNotFoundException("The file is gone.", item.Path);
         var edits = await Task.Run(() => S.Edits.Get(item.Id), ct);
+        var extension = Path.GetExtension(item.Path);
+        // Small enough as it is. A GIF also stays as it is, for it may move.
+        var fits = maxSize == 0 || extension.Equals(".gif", StringComparison.OrdinalIgnoreCase) ||
+                   (item is { Width: > 0, Height: > 0 } && Math.Max(item.Width, item.Height) <= maxSize);
         var asItIs = item.Kind == MediaKind.Video ||
-                     (Common.Contains(Path.GetExtension(item.Path)) && item.Orientation <= 1 && edits is null or { IsIdentity: true });
+                     (Common.Contains(extension) && item.Orientation <= 1 && edits is null or { IsIdentity: true } && fits);
         if (asItIs) return item.Path;
 
-        var stamp = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{item.FileModified}|{item.FileSize}|{edits?.ToJson()}")))[..12];
+        var size = maxSize > 0 ? $"|{maxSize}" : "";
+        var stamp = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes($"{item.FileModified}|{item.FileSize}|{edits?.ToJson()}{size}")))[..12];
         var folder = Path.Combine(Folder, $"{item.Id}-{stamp}");
         var target = Path.Combine(folder, Path.GetFileNameWithoutExtension(item.Path) + ".jpg");
         await Making.WaitAsync(ct);
@@ -87,7 +93,7 @@ public static class Handoff
             try
             {
                 // Off the UI thread: decoding and encoding a full-size photo takes a moment.
-                await Task.Run(() => EditRenderer.WriteFileAsync(item.Path, edits ?? EditOperations.None, part, item.TakenLocal, item.FileLocation), ct);
+                await Task.Run(() => EditRenderer.WriteFileAsync(item.Path, edits ?? EditOperations.None, part, item.TakenLocal, item.FileLocation, maxSize), ct);
                 File.Move(part, target);
             }
             finally

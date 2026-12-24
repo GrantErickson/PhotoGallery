@@ -55,6 +55,12 @@
                 <Button Click="OnCopy" ToolTipService.ToolTip="Copy, to paste into another app or a folder (Ctrl+C)" Style="{StaticResource SubtleButtonStyle}">
                     <FontIcon Glyph="&#xE8C8;" FontSize="16" />
                 </Button>
+                <Button ToolTipService.ToolTip="Start an email with it attached" Style="{StaticResource SubtleButtonStyle}">
+                    <FontIcon Glyph="&#xE715;" FontSize="16" />
+                    <Button.Flyout>
+                        <MenuFlyout x:Name="EmailMenu" />
+                    </Button.Flyout>
+                </Button>
                 <Button Click="OnCopyPath" ToolTipService.ToolTip="Copy full path (Ctrl+Shift+C)" Style="{StaticResource SubtleButtonStyle}">
                     <FontIcon Glyph="&#xE71B;" FontSize="16" />
                 </Button>
@@ -93,6 +99,7 @@
                         <Grid.ContextFlyout>
                             <MenuFlyout>
                                 <MenuFlyoutItem Text="Copy" Icon="Copy" Click="OnCopy" KeyboardAcceleratorTextOverride="Ctrl+C" />
+                                <MenuFlyoutSubItem x:Name="EmailSubMenu" Text="Email" Icon="Mail" />
                                 <MenuFlyoutItem Text="Copy path" Icon="Link" Click="OnCopyPath" KeyboardAcceleratorTextOverride="Ctrl+Shift+C" />
                                 <MenuFlyoutItem Text="Show in File Explorer" Icon="Folder" Click="OnOpenLocation" />
                             </MenuFlyout>

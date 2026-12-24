@@ -34,6 +34,9 @@ works out live in its own database.
   - HEIC, RAW and other photos, photos stored sideways, and photos with edits kept in the gallery go as an upright
     JPEG that looks as it does here, with the date taken, camera and the file's own location.
   - One photo is copied as a picture too, for apps that only take pictures.
+- **Email photos**: Email (on the selection bar, in the viewer, or right-click) starts an email with them attached,
+  through Windows' Share window: choose Outlook there. **Smaller, quick to send** makes photos up to 2,048 pixels across
+  (sharp on any screen, and many fit in one email); **Full size** sends them as Copy does. Videos go as they are.
 - **Filters** on every gallery: photos or videos, **quality**, Live Photos only, utility shots (none / with / only), and
   **people** (photos with everyone you pick, chosen from face avatars).
   - The **quality** button holds what goes with how good: good / great / best photos, **one per moment**, **best first**

@@ -210,6 +210,11 @@
                 </AppBarButton>
                 <AppBarButton Icon="Delete" Label="Delete" Click="OnDeleteSelection" ToolTipService.ToolTip="Move to the Recycle Bin (Del)" />
                 <AppBarButton Icon="Copy" Label="Copy" Click="OnCopySelection" ToolTipService.ToolTip="Copy, to paste into another app or a folder (Ctrl+C)" />
+                <AppBarButton Icon="Mail" Label="Email" ToolTipService.ToolTip="Start an email with them attached">
+                    <AppBarButton.Flyout>
+                        <MenuFlyout x:Name="EmailMenu" />
+                    </AppBarButton.Flyout>
+                </AppBarButton>
                 <AppBarButton Icon="Link" Label="Copy paths" Click="OnCopySelectedPaths" ToolTipService.ToolTip="Copy the files' full paths (Ctrl+Shift+C)" />
                 <AppBarButton Icon="Clear" Label="Clear selection" Click="OnClearSelection" />
             </CommandBar>
