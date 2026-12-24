@@ -104,56 +104,55 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
         Captured?.Invoke();
     }
 
-    /// <summary>Loads OneDrive in an invisible WebView2 (saved cookies) and waits for the page's first API call.</summary>
+    // The hidden view is made once and kept until the app closes, showing a blank page between renewals, and every part
+    // of it is held here. Since WebView2 runtime 158 the app crashed inside WebView2 (Microsoft.Web.WebView2.Core) when a
+    // callback on its way reached a view object already freed: one closed after a renewal, even with nothing listening,
+    // or one let go of while the page was still loading (the controller was kept, the CoreWebView2 it gave wasn't).
+    private (CoreWebView2Environment Environment, CoreWebView2Controller Controller, CoreWebView2 View)? _hidden;
+
+    /// <summary>The hidden view (made on first use, on the UI thread, with <see cref="_refreshGate"/> held).</summary>
+    private async Task<CoreWebView2> HiddenViewAsync()
+    {
+        var environment = await WebViewHost.EnvironmentAsync(); // shared with the map and the Connect page
+        // A new environment means the old one's browser process has gone, and the view with it.
+        if (_hidden is { } hidden && hidden.Environment == environment) return hidden.View;
+        var controller = await environment.CreateCoreWebView2ControllerAsync(
+            CoreWebView2ControllerWindowReference.CreateFromWindowHandle((ulong)App.MainWindow.Handle));
+        // Hidden but full-sized, so the web app lays out and loads like a normal (background) tab.
+        controller.Bounds = new Windows.Foundation.Rect(0, 0, 1280, 800);
+        controller.IsVisible = false;
+        var view = controller.CoreWebView2;
+        Attach(view);
+        _hidden = (environment, controller, view);
+        return view;
+    }
+
+    /// <summary>Loads OneDrive in the invisible WebView2 (saved cookies) and waits for the page's first API call.</summary>
     private async Task<string?> RefreshHiddenAsync()
     {
         var before = _capturedAt;
-        CoreWebView2Controller? controller = null;
-        // Completed from inside WebView2's request callback: the code after the await must not run (and close the
-        // WebView) inside that callback.
+        // Completed from inside WebView2's request callback: the code after the await must not run inside that callback.
         var captured = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         void OnCaptured() => captured.TrySetResult();
         Captured += OnCaptured;
+        CoreWebView2? view = null;
         try
         {
-            var environment = await WebViewHost.EnvironmentAsync(); // shared with the map and the Connect page
-            controller = await environment.CreateCoreWebView2ControllerAsync(
-                CoreWebView2ControllerWindowReference.CreateFromWindowHandle((ulong)App.MainWindow.Handle));
-            // Hidden but full-sized, so the web app lays out and loads like a normal (background) tab.
-            controller.Bounds = new Windows.Foundation.Rect(0, 0, 1280, 800);
-            controller.IsVisible = false;
-            Attach(controller.CoreWebView2);
-            controller.CoreWebView2.Navigate(StartUrl);
+            view = await HiddenViewAsync();
+            view.Navigate(StartUrl);
             await Task.WhenAny(captured.Task, Task.Delay(RefreshTimeout));
+            // OneDrive's web app stops until the next renewal, rather than running on in the background.
+            view.Navigate("about:blank");
         }
         catch (Exception ex)
         {
             Log.Error($"Refreshing the OneDrive web session failed: {ex.GetType().Name} 0x{ex.HResult:X8}");
+            // Not closed (see above): its browser has most likely gone. A new view next time.
+            if (_hidden?.View == view) _hidden = null;
         }
         finally
         {
             Captured -= OnCaptured;
-            if (controller is not null)
-            {
-                // Stop listening first, as the Connect page does: a request still in flight when the view closes was
-                // handed to its freed handler, which crashed the app inside WebView2 (Microsoft.Web.WebView2.Core).
-                try
-                {
-                    Detach(controller.CoreWebView2);
-                    controller.CoreWebView2.Stop();
-                }
-                catch (Exception ex)
-                {
-                    Log.Error($"Detaching the hidden OneDrive view failed: {ex.GetType().Name}");
-                }
-                // Let WebView2 finish dispatching its events before the view goes away.
-                var closing = controller;
-                App.MainWindow.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
-                {
-                    try { closing.Close(); }
-                    catch (Exception ex) { Log.Error($"Closing the hidden OneDrive view failed: {ex.GetType().Name}"); }
-                });
-            }
         }
 
         if (_capturedAt > before) return _authorization;
@@ -169,22 +168,28 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
         _capturedAt = default;
         services.Settings.OneDriveWebConnected = false;
         services.SaveSettings();
-        await OnUiThreadAsync(async () =>
+        await _refreshGate.WaitAsync();
+        try
         {
-            try
+            await OnUiThreadAsync(async () =>
             {
-                var environment = await WebViewHost.EnvironmentAsync();
-                var controller = await environment.CreateCoreWebView2ControllerAsync(
-                    CoreWebView2ControllerWindowReference.CreateFromWindowHandle((ulong)App.MainWindow.Handle));
-                await controller.CoreWebView2.Profile.ClearBrowsingDataAsync();
-                controller.Close();
-            }
-            catch (Exception ex)
-            {
-                Log.Error($"Clearing the OneDrive web session failed: {ex.GetType().Name}");
-            }
-            return (string?)null;
-        });
+                try
+                {
+                    // Through the hidden view, which stays: making a view just for this and closing it could crash (above).
+                    var view = await HiddenViewAsync();
+                    await view.Profile.ClearBrowsingDataAsync();
+                }
+                catch (Exception ex)
+                {
+                    Log.Error($"Clearing the OneDrive web session failed: {ex.GetType().Name}");
+                }
+                return (string?)null;
+            });
+        }
+        finally
+        {
+            _refreshGate.Release();
+        }
     }
 
     private static Task<string?> OnUiThreadAsync(Func<Task<string?>> work)
