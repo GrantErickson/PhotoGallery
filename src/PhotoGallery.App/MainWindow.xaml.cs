@@ -19,7 +19,8 @@ public sealed partial class MainWindow : Window
     {
         InitializeComponent();
         ExtendsContentIntoTitleBar = true; // the search box lives in the title bar
-        SetTitleBar(AppTitleBar);
+        AppTitleBar.LayoutUpdated += (_, _) => UpdateDragRegions(); // in place of SetTitleBar: see there
+        SearchBox.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSearchBoxPointerPressed), handledEventsToo: true);
         if (App.IsDevBuild) Title = AppTitleBar.Title = "Photo Gallery (dev)"; // beside the installed one in the taskbar
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "PhotoGallery.ico")); // taskbar and Alt+Tab
         ApplyTheme(App.Services.Settings.Theme);
@@ -111,6 +112,94 @@ public sealed partial class MainWindow : Window
                              || ContentFrame.Content is RemotePage { CanGoBack: true };
 
     private void UpdateBackButton() => AppTitleBar.IsBackButtonEnabled = CanGoBack;
+
+    // ---------- Title bar ----------
+
+    private Windows.Graphics.RectInt32[] _dragRects = [];
+    private List<FrameworkElement>? _titleBarButtons;
+
+    /// <summary>
+    /// Makes the title bar's empty parts, and only those, drag the window (and maximize it on a double-click).
+    /// Window.SetTitleBar makes all of it a caption, with holes the TitleBar control punches for its buttons and the
+    /// search box. But Windows still took a double-click in a hole for one on the caption, so double-clicking a word in
+    /// the search box restored or maximized the window. The holes also lagged when the box moved while the bar kept its
+    /// size (a narrower window drops the title, and the box moves left). So the caption is the strips between them.
+    /// </summary>
+    private void UpdateDragRegions()
+    {
+        if (AppTitleBar.XamlRoot is not { } root) return;
+        var rects = new List<Windows.Graphics.RectInt32>();
+        if (AppTitleBar.Visibility == Visibility.Visible && AppTitleBar.ActualWidth > 0)
+        {
+            var buttons = _titleBarButtons ??= TitleBarButtons(AppTitleBar);
+            var scale = root.RasterizationScale;
+            var bar = BoundsInWindow(AppTitleBar);
+            var x = bar.X;
+            foreach (var hole in (buttons ?? []).Append(SearchBox)
+                         .Where(e => e.Visibility == Visibility.Visible && e.ActualWidth > 0)
+                         .Select(BoundsInWindow).OrderBy(r => r.X))
+            {
+                if (hole.X > x) rects.Add(Strip(x, hole.X));
+                x = Math.Max(x, hole.X + hole.Width);
+            }
+            if (bar.X + bar.Width > x) rects.Add(Strip(x, bar.X + bar.Width));
+
+            Windows.Graphics.RectInt32 Strip(double left, double right) => new(
+                (int)Math.Round(left * scale), (int)Math.Round(bar.Y * scale),
+                (int)Math.Round((right - left) * scale), (int)Math.Round(bar.Height * scale));
+        }
+        if (rects.SequenceEqual(_dragRects)) return; // layout runs often; most passes move nothing here
+        _dragRects = [.. rects];
+        Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
+            .SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Caption, _dragRects);
+
+        static Windows.Foundation.Rect BoundsInWindow(FrameworkElement e) =>
+            e.TransformToVisual(null).TransformBounds(new Windows.Foundation.Rect(0, 0, e.ActualWidth, e.ActualHeight));
+    }
+
+    /// <summary>The title bar's own buttons (back, menu), once its template has made them.</summary>
+    private static List<FrameworkElement>? TitleBarButtons(DependencyObject parent)
+    {
+        var found = new List<FrameworkElement>();
+        void Walk(DependencyObject element)
+        {
+            for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(element); i++)
+            {
+                var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(element, i);
+                if (child is Microsoft.UI.Xaml.Controls.Primitives.ButtonBase button) found.Add(button);
+                else if (child is not AutoSuggestBox) Walk(child); // the search box is a hole of its own
+            }
+        }
+        Walk(parent);
+        return found.Count > 0 ? found : null;
+    }
+
+    private (ulong Time, Windows.Foundation.Point At, int Count) _searchClicks;
+
+    /// <summary>A double-click in the search box selects a word (the text box does that); a third click, all of it.</summary>
+    private void OnSearchBoxPointerPressed(object sender, Microsoft.UI.Xaml.Input.PointerRoutedEventArgs e)
+    {
+        var point = e.GetCurrentPoint(SearchBox);
+        if (point.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Mouse || !point.Properties.IsLeftButtonPressed) return;
+        var last = _searchClicks;
+        var again = point.Timestamp - last.Time <= GetDoubleClickTime() * 1000UL &&
+                    Math.Abs(point.Position.X - last.At.X) <= 4 && Math.Abs(point.Position.Y - last.At.Y) <= 4;
+        _searchClicks = (point.Timestamp, point.Position, again ? last.Count + 1 : 1);
+        if (_searchClicks.Count == 3 && FindChild<TextBox>(SearchBox) is { } text) text.SelectAll();
+    }
+
+    private static T? FindChild<T>(DependencyObject parent) where T : DependencyObject
+    {
+        for (var i = 0; i < Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChildrenCount(parent); i++)
+        {
+            var child = Microsoft.UI.Xaml.Media.VisualTreeHelper.GetChild(parent, i);
+            if ((child as T ?? FindChild<T>(child)) is { } found) return found;
+        }
+        return null;
+    }
+
+    [System.Runtime.InteropServices.DllImport("user32.dll")]
+    private static extern uint GetDoubleClickTime();
 
     public void RefreshBackButton() => UpdateBackButton();
 
