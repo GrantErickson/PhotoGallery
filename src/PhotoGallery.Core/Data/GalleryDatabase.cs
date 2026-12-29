@@ -56,6 +56,15 @@ public sealed class GalleryDatabase
             db.Execute($"PRAGMA user_version = {i + 1};", transaction: tx);
             tx.Commit();
         }
+
+        // A copy of a shared library (Sync): its change triggers list each table's columns, so they're made again for
+        // the columns there are now.
+        if (Sync.SyncSchema.IsEnabled(db))
+        {
+            using var tx = db.BeginTransaction();
+            Sync.SyncSchema.InstallTriggers(db, tx);
+            tx.Commit();
+        }
     }
 
     private static readonly string[] Migrations =

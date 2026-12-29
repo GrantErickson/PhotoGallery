@@ -156,8 +156,9 @@ subscription is fine for trying it out. Whether it lives in the company's direct
 | A change on one PC shows on another | only through Remote access | about 1–2 s (*estimate*) |
 | Search from the iPad, a browser or a bot | only while the main PC is on, at home | any time, about 0.2–0.5 s (*estimate*: 30 ms there and back, the query's text through CLIP on the server's CPU, then 258,000 embeddings on 2 cores) |
 | Thumbnails away from home | through the home upload (20 Mbps): about 0.5 s a screenful | from Azure: about 0.1–0.3 s a screenful (*estimate*) |
-| First upload, once | | database 1.1 GB: about 8 minutes; thumbnails 6 GB: about 45 minutes (at 20 Mbps) |
-| A new PC joins | | downloads the database (1.1 GB), then thumbnails as they're seen |
+| First upload, once | | the library: 1.95 million rows, 967 MB of values (*measured*), about 7–10 minutes at 20 Mbps; thumbnails 6 GB: about 45 minutes |
+| A new PC joins | | downloads the library, then writes about 17,000 rows a second (*measured*): about 2 minutes; thumbnails as they're seen |
+| Noting changes for the hub | | about 0.1 ms more per write statement, 2.4 µs per row in a statement that writes many (*measured*) |
 | Indexing new photos | | the same, plus a kilobyte or two per photo sent up |
 
 ## Front ends
@@ -172,8 +173,9 @@ subscription is fine for trying it out. Whether it lives in the company's direct
 
 Each phase ends with something that can be tried.
 
-1. **Sync engine** (no Azure, no cost): change tracking, push and pull, merging, ids, path translation, updating the
-   local indexes. Tested with several copies of a library syncing through a test hub.
+1. **Sync engine** (no Azure, no cost), *built*: change tracking, push and pull, merging, ids, path translation,
+   updating the local indexes (`PhotoGallery.Core/Sync`). Tested with several copies of a library syncing through a hub
+   in memory (`SyncTests`), and measured on a copy of the real library.
 2. **Hub service**: an ASP.NET Core service over PostgreSQL (push, pull, waiting for changes, the worker job,
    snapshots), run first against a local or a test PostgreSQL.
 3. **The app joins the cloud**: Settings › Cloud: first upload, the worker job, what's waiting, joining from another
@@ -194,3 +196,6 @@ Each phase ends with something that can be tried.
   accepts connections only from the cloud server.
 - **Schema changes**: a new app version that adds a column must reach the cloud server too; copies on an older
   version keep working and leave the new column alone.
+- **Migrations that change data** (resetting a column, emptying a table to look things up again): today every copy
+  would send what its migration changed. Phase 3 makes only the worker send them; the other copies migrate quietly and
+  then take in everything again from the hub.

@@ -384,7 +384,7 @@ public sealed class PublishRepository(GalleryDatabase database)
         using var tx = db.BeginTransaction();
         if (db.ExecuteScalar<bool>("SELECT EXISTS (SELECT 1 FROM PublishedAlbums WHERE OneDriveAlbumId = @oneDriveAlbumId)", new { oneDriveAlbumId }, tx))
             return null;
-        var albumId = db.ExecuteScalar<long>(CollectionRepository.InsertAlbum, new { name }, tx);
+        var albumId = db.ExecuteScalar<long>(CollectionRepository.InsertAlbum, new { id = Sync.SyncIds.New(), name }, tx);
         db.Execute("INSERT INTO PublishedAlbums (AlbumId, OneDriveAlbumId, Name, CoverMediaId) VALUES (@albumId, @oneDriveAlbumId, @name, NULL)",
             new { albumId, oneDriveAlbumId, name }, tx);
         db.Execute("INSERT OR IGNORE INTO AlbumsToPublish (AlbumId) VALUES (@albumId)", new { albumId }, tx);

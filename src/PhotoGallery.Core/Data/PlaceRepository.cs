@@ -41,8 +41,8 @@ public sealed class PlaceRepository(GalleryDatabase database)
         var args = new { place.Id, place.Name, place.Latitude, place.Longitude, place.RadiusMeters, LonScale = Math.Cos(place.Latitude * Math.PI / 180) };
         if (id == 0)
             id = db.ExecuteScalar<long>(
-                "INSERT INTO Places (Name, Latitude, Longitude, RadiusMeters, LonScale) VALUES (@Name, @Latitude, @Longitude, @RadiusMeters, @LonScale) RETURNING Id",
-                args, tx);
+                "INSERT INTO Places (Id, Name, Latitude, Longitude, RadiusMeters, LonScale) VALUES (@newId, @Name, @Latitude, @Longitude, @RadiusMeters, @LonScale) RETURNING Id",
+                new { newId = Sync.SyncIds.New(), args.Name, args.Latitude, args.Longitude, args.RadiusMeters, args.LonScale }, tx);
         else
             db.Execute("UPDATE Places SET Name = @Name, Latitude = @Latitude, Longitude = @Longitude, RadiusMeters = @RadiusMeters, LonScale = @LonScale WHERE Id = @Id",
                 args, tx);

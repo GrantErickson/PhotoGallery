@@ -97,9 +97,9 @@ public sealed class OneDriveMetadataSync(OneDriveClient client, GalleryDatabase 
         foreach (var tag in tagsByMedia.Values.SelectMany(t => t).DistinctBy(t => t.Name, StringComparer.OrdinalIgnoreCase))
             tagIds[tag.Name] = db.ExecuteScalar<long>(
                 """
-                INSERT INTO Tags (Name, Source, TagType) VALUES (@Name, @OneDriveSource, @Type)
+                INSERT INTO Tags (Id, Name, Source, TagType) VALUES (@id, @Name, @OneDriveSource, @Type)
                 ON CONFLICT(Name, Source) DO UPDATE SET TagType = excluded.TagType RETURNING Id
-                """, new { tag.Name, OneDriveSource, Type = (int)tag.Type }, tx);
+                """, new { id = Sync.SyncIds.ForTag(db, tx, tag.Name, OneDriveSource), tag.Name, OneDriveSource, Type = (int)tag.Type }, tx);
         foreach (var (mediaId, tags) in tagsByMedia)
             foreach (var tag in tags)
                 db.Execute("INSERT OR IGNORE INTO MediaTags (MediaId, TagId) VALUES (@mediaId, @tagId)", new { mediaId, tagId = tagIds[tag.Name] }, tx);
