@@ -5,6 +5,8 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+using System.Text;
 using System.Threading;
 using System.Windows.Forms;
 
@@ -220,36 +222,131 @@ internal sealed class ReleaseFile
     }
 }
 
-/// <summary>Start menu and taskbar shortcuts to Photo Gallery go through the launcher, so each start can update.</summary>
+/// <summary>
+/// Start menu and taskbar shortcuts to Photo Gallery go through the launcher, so each start can update. They carry the
+/// app's taskbar id (App.TaskbarId in the app), so its windows group under them and pinning one pins the shortcut.
+/// </summary>
 internal static class Shortcuts
 {
+    private const string TaskbarId = "PhotoGallery";
+
     public static void PointAt(string launcher, string app)
     {
         var start = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Programs), "Photo Gallery.lnk");
         var taskbar = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
             @"Microsoft\Internet Explorer\Quick Launch\User Pinned\TaskBar\Photo Gallery.lnk");
-        dynamic shell = Activator.CreateInstance(Type.GetTypeFromProgID("WScript.Shell", throwOnError: true)!)!;
-        try
-        {
-            Point(shell, start, launcher, always: true);
-            Point(shell, taskbar, launcher, always: false, only: app); // pinned before: it pointed at the app itself
-        }
-        finally { Marshal.FinalReleaseComObject(shell); }
+        if (Read(start) is not { } current || !Same(current.Target, launcher) || current.Id != TaskbarId) Write(start, launcher);
+        // Pinned before, when it pointed at the app itself.
+        if (Read(taskbar) is { } pin && (Same(pin.Target, app) || Same(pin.Target, launcher)) && !(Same(pin.Target, launcher) && pin.Id == TaskbarId))
+            Write(taskbar, launcher);
     }
 
-    private static void Point(dynamic shell, string link, string launcher, bool always, string? only = null)
+    private static bool Same(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
+
+    private static (string Target, string? Id)? Read(string path)
     {
-        if (!always && !File.Exists(link)) return;
-        dynamic shortcut = shell.CreateShortcut(link);
-        string target = shortcut.TargetPath;
-        if (File.Exists(link) && string.Equals(target, launcher, StringComparison.OrdinalIgnoreCase)) return;
-        if (only is not null && !string.Equals(target, only, StringComparison.OrdinalIgnoreCase)) return;
-        shortcut.TargetPath = launcher;
-        shortcut.WorkingDirectory = Path.GetDirectoryName(launcher);
-        shortcut.Description = "Photo Gallery";
-        shortcut.IconLocation = launcher + ",0";
-        shortcut.Save();
+        if (!File.Exists(path)) return null;
+        var link = (IShellLinkW)new ShellLink();
+        try
+        {
+            ((IPersistFile)link).Load(path, 0);
+            var target = new StringBuilder(1024);
+            link.GetPath(target, target.Capacity, IntPtr.Zero, 0);
+            var key = AppIdKey;
+            ((IPropertyStore)link).GetValue(ref key, out var value);
+            try
+            {
+                return (target.ToString(), value.Type == VarTypeString ? Marshal.PtrToStringUni(value.Pointer) : null);
+            }
+            finally { PropVariantClear(ref value); }
+        }
+        catch (COMException) { return null; }
+        finally { Marshal.FinalReleaseComObject(link); }
     }
+
+    private static void Write(string path, string launcher)
+    {
+        var link = (IShellLinkW)new ShellLink();
+        var id = new PropVariant { Type = VarTypeString, Pointer = Marshal.StringToCoTaskMemUni(TaskbarId) };
+        try
+        {
+            link.SetPath(launcher);
+            link.SetWorkingDirectory(Path.GetDirectoryName(launcher)!);
+            link.SetDescription("Photo Gallery");
+            link.SetIconLocation(launcher, 0);
+            var key = AppIdKey;
+            var store = (IPropertyStore)link;
+            store.SetValue(ref key, ref id);
+            store.Commit();
+            ((IPersistFile)link).Save(path, true);
+        }
+        finally
+        {
+            PropVariantClear(ref id);
+            Marshal.FinalReleaseComObject(link);
+        }
+    }
+
+    // ---------- The shell's shortcut objects ----------
+
+    private const ushort VarTypeString = 31; // VT_LPWSTR
+
+    /// <summary>PKEY_AppUserModel_ID.</summary>
+    private static PropertyKey AppIdKey => new() { FormatId = new Guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"), PropertyId = 5 };
+
+    [ComImport, Guid("00021401-0000-0000-C000-000000000046")]
+    private class ShellLink { }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("000214F9-0000-0000-C000-000000000046")]
+    private interface IShellLinkW
+    {
+        void GetPath([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder file, int size, IntPtr findData, uint flags);
+        void GetIDList(out IntPtr idList);
+        void SetIDList(IntPtr idList);
+        void GetDescription([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder name, int size);
+        void SetDescription([MarshalAs(UnmanagedType.LPWStr)] string name);
+        void GetWorkingDirectory([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder dir, int size);
+        void SetWorkingDirectory([MarshalAs(UnmanagedType.LPWStr)] string dir);
+        void GetArguments([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder args, int size);
+        void SetArguments([MarshalAs(UnmanagedType.LPWStr)] string args);
+        void GetHotkey(out short hotkey);
+        void SetHotkey(short hotkey);
+        void GetShowCmd(out int showCmd);
+        void SetShowCmd(int showCmd);
+        void GetIconLocation([Out, MarshalAs(UnmanagedType.LPWStr)] StringBuilder iconPath, int size, out int icon);
+        void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string iconPath, int icon);
+        void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string relativePath, uint reserved);
+        void Resolve(IntPtr window, uint flags);
+        void SetPath([MarshalAs(UnmanagedType.LPWStr)] string file);
+    }
+
+    [ComImport, InterfaceType(ComInterfaceType.InterfaceIsIUnknown), Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+    private interface IPropertyStore
+    {
+        void GetCount(out uint count);
+        void GetAt(uint index, out PropertyKey key);
+        void GetValue(ref PropertyKey key, out PropVariant value);
+        void SetValue(ref PropertyKey key, ref PropVariant value);
+        void Commit();
+    }
+
+    [StructLayout(LayoutKind.Sequential, Pack = 4)]
+    private struct PropertyKey
+    {
+        public Guid FormatId;
+        public int PropertyId;
+    }
+
+    /// <summary>A PROPVARIANT holding a string: its full size (24 bytes on 64-bit), so the shell can write a whole one.</summary>
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    private struct PropVariant
+    {
+        [FieldOffset(0)] public ushort Type;
+        [FieldOffset(8)] public IntPtr Pointer;
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(ref PropVariant value);
 }
 
 /// <summary>Shows how far an update has come, when it takes more than a moment.</summary>

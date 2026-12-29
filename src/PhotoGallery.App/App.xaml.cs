@@ -8,8 +8,19 @@ public partial class App : Application
     private static AppServices? _services;
     private static MainWindow? _window;
 
+    /// <summary>
+    /// The installed copy's id on the taskbar, also on its Start menu and taskbar shortcuts (which start it through the
+    /// launcher, src/PhotoGallery.Launcher): its windows group under them, and pinning one pins the shortcut.
+    /// </summary>
+    private const string TaskbarId = "PhotoGallery";
+
+    [System.Runtime.InteropServices.DllImport("shell32.dll", CharSet = System.Runtime.InteropServices.CharSet.Unicode, PreserveSig = false)]
+    private static extern void SetCurrentProcessExplicitAppUserModelID(string appId);
+
     public App()
     {
+        // Not the dev copy, nor one with its own data folder: they stay apart from the installed one.
+        if (!IsDevBuild && PhotoGallery.Core.AppPaths.DataOverride is null) SetCurrentProcessExplicitAppUserModelID(TaskbarId);
         InitializeComponent();
         // Menus and dialogs only take the app's theme, which can only be set before any window exists.
         switch (PhotoGallery.Core.AppSettings.Load(PhotoGallery.Core.AppPaths.Default).Theme)
