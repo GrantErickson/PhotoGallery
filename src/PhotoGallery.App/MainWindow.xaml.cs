@@ -20,6 +20,7 @@ public sealed partial class MainWindow : Window
         InitializeComponent();
         ExtendsContentIntoTitleBar = true; // the search box lives in the title bar
         AppTitleBar.LayoutUpdated += (_, _) => UpdateDragRegions(); // in place of SetTitleBar: see there
+        Closed += (_, _) => _closed = true;
         SearchBox.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSearchBoxPointerPressed), handledEventsToo: true);
         if (App.IsDevBuild) Title = AppTitleBar.Title = "Photo Gallery (dev)"; // beside the installed one in the taskbar
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "PhotoGallery.ico")); // taskbar and Alt+Tab
@@ -117,6 +118,7 @@ public sealed partial class MainWindow : Window
 
     private Windows.Graphics.RectInt32[] _dragRects = [];
     private List<FrameworkElement>? _titleBarButtons;
+    private bool _closed;
 
     /// <summary>
     /// Makes the title bar's empty parts, and only those, drag the window (and maximize it on a double-click).
@@ -127,7 +129,8 @@ public sealed partial class MainWindow : Window
     /// </summary>
     private void UpdateDragRegions()
     {
-        if (AppTitleBar.XamlRoot is not { } root) return;
+        // Closed: a last layout pass comes after the window, and its title bar, have gone.
+        if (_closed || AppTitleBar.XamlRoot is not { } root || AppWindow is not { } window) return;
         var rects = new List<Windows.Graphics.RectInt32>();
         if (AppTitleBar.Visibility == Visibility.Visible && AppTitleBar.ActualWidth > 0)
         {
@@ -150,7 +153,7 @@ public sealed partial class MainWindow : Window
         }
         if (rects.SequenceEqual(_dragRects)) return; // layout runs often; most passes move nothing here
         _dragRects = [.. rects];
-        Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(AppWindow.Id)
+        Microsoft.UI.Input.InputNonClientPointerSource.GetForWindowId(window.Id)
             .SetRegionRects(Microsoft.UI.Input.NonClientRegionKind.Caption, _dragRects);
 
         static Windows.Foundation.Rect BoundsInWindow(FrameworkElement e) =>
