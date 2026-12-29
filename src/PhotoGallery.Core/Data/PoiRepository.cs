@@ -79,12 +79,16 @@ public sealed class PoiRepository(GalleryDatabase database)
             foreach (var poi in pois)
                 db.Execute(
                     """
-                    INSERT INTO Pois (OsmKey, Name, Kind, Latitude, Longitude, South, West, North, East, Shape)
-                    VALUES (@OsmKey, @Name, @Kind, @Latitude, @Longitude, @South, @West, @North, @East, @Shape)
+                    INSERT INTO Pois (Id, OsmKey, Name, Kind, Latitude, Longitude, South, West, North, East, Shape)
+                    VALUES (@Id, @OsmKey, @Name, @Kind, @Latitude, @Longitude, @South, @West, @North, @East, @Shape)
                     ON CONFLICT(OsmKey) DO UPDATE SET Name = excluded.Name, Kind = excluded.Kind, Latitude = excluded.Latitude,
                         Longitude = excluded.Longitude, South = excluded.South, West = excluded.West, North = excluded.North,
                         East = excluded.East, Shape = excluded.Shape
-                    """, poi, tx);
+                    """, new
+                    {
+                        Id = Sync.SyncIds.ForPoi(db, tx, poi.OsmKey), poi.OsmKey, poi.Name, poi.Kind, poi.Latitude, poi.Longitude,
+                        poi.South, poi.West, poi.North, poi.East, poi.Shape,
+                    }, tx);
             db.Execute("INSERT OR REPLACE INTO PoiTiles (Tile, FetchedUtc, Count) VALUES (@tile, @now, @count)",
                 new { tile = Overpass.TileKey(tile), now = DateTime.UtcNow.ToString("O"), count = pois.Count }, tx);
             db.Execute(

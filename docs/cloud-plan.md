@@ -60,7 +60,7 @@ Apps\Photo Gallery\
       thumbs\
         000117.pack              thumbnails it made, about 1,000 a pack
   copies\
-    2026-12-27-0300.json         a full copy: its pieces, and the last change file of each computer it includes
+    2026-12-27-030000.000-Main-3f2a.json  a full copy: its pieces, and the last change file of each computer it includes
     Media-<hash>.jsonl.gz        pieces of the copies, named by their content, shared between copies
 ```
 

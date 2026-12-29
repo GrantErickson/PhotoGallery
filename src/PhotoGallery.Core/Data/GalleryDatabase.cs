@@ -27,6 +27,12 @@ public sealed class GalleryDatabase
 
     public string Path { get; }
 
+    /// <summary>
+    /// How this computer's folders are known to the other computers sharing the library (its OneDrive folder as
+    /// <c>{OneDrive}</c>): paths are shared in that form, and ids made from paths use it.
+    /// </summary>
+    public Sync.SyncPaths Paths { get; set; } = Sync.SyncPaths.ForThisComputer();
+
     /// <summary>Closes this database's pooled connections (e.g. so its file can be deleted); other databases are left alone.</summary>
     public void CloseConnections()
     {

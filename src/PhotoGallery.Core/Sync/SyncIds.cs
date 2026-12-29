@@ -6,9 +6,11 @@ using Dapper;
 namespace PhotoGallery.Core.Sync;
 
 /// <summary>
-/// Ids for rows any copy of the library can make (albums, tags, your places, changes for OneDrive), so two computers
-/// never make the same id for different rows. Rows only the worker makes (folders, photos, people, OpenStreetMap places)
-/// keep SQLite's counting, as there's one worker at a time.
+/// Ids for new rows that no two computers sharing a library make for different things. Rows with a name of their own
+/// (a photo's or folder's path, a tag's name, OneDrive's id for a person, an OpenStreetMap key) get an id made from it,
+/// the same on every computer, so two computers adding the same photo make one row; the rest (albums, your places,
+/// changes for OneDrive) get <see cref="New"/> ones. Rows from before the library was shared keep their ids, and a
+/// library that isn't shared numbers its photos, folders, people and OpenStreetMap places as it always has.
 /// </summary>
 public static class SyncIds
 {
@@ -42,16 +44,51 @@ public static class SyncIds
         return holder is not { } h || (h.Source == source && AsciiFold(h.Name) == AsciiFold(name)) ? id : New();
     }
 
-    internal static long TagHash(string name, int source)
+    internal static long TagHash(string name, int source) => Hash($"{source}\n{AsciiFold(name)}");
+
+    // Made from a name only when the library is shared; otherwise null, for the next number as always.
+
+    /// <summary>The id for a photo or video at this path (on this computer; made from its shared form).</summary>
+    public static long? ForMedia(IDbConnection db, IDbTransaction? tx, string path, SyncPaths paths) =>
+        Shared(db, tx) ? ForName(db, tx, "Media", "Path", PathHash("media", path, paths), path, fold: true) : null;
+
+    /// <summary>The id for a folder at this path.</summary>
+    public static long? ForFolder(IDbConnection db, IDbTransaction? tx, string path, SyncPaths paths) =>
+        Shared(db, tx) ? ForName(db, tx, "Folders", "Path", PathHash("folder", path, paths), path, fold: true) : null;
+
+    /// <summary>The id for a person OneDrive knows by this id.</summary>
+    public static long? ForPerson(IDbConnection db, IDbTransaction? tx, string oneDrivePersonId) =>
+        Shared(db, tx) ? ForName(db, tx, "People", "OneDrivePersonId", Hash($"person\n{oneDrivePersonId}"), oneDrivePersonId, fold: false) : null;
+
+    /// <summary>The id for an OpenStreetMap place with this key.</summary>
+    public static long? ForPoi(IDbConnection db, IDbTransaction? tx, string osmKey) =>
+        Shared(db, tx) ? ForName(db, tx, "Pois", "OsmKey", Hash($"poi\n{osmKey}"), osmKey, fold: false) : null;
+
+    private static bool Shared(IDbConnection db, IDbTransaction? tx) =>
+        db.ExecuteScalar<long>("SELECT count(*) FROM sqlite_master WHERE type = 'table' AND name = '_SyncMeta'", transaction: tx) > 0;
+
+    internal static long PathHash(string kind, string path, SyncPaths paths) =>
+        Hash($"{kind}\n{AsciiFold(Path.TrimEndingDirectorySeparator(paths.ToShared(path)))}");
+
+    /// <summary>The id made from the name, unless another row already has it (1 chance in a few billion), then a new one.</summary>
+    private static long ForName(IDbConnection db, IDbTransaction? tx, string table, string column, long id, string name, bool fold)
+    {
+        var holder = db.QueryFirstOrDefault<string?>($"SELECT \"{column}\" FROM \"{table}\" WHERE Id = @id", new { id }, tx);
+        if (holder is null) return id;
+        return (fold ? AsciiFold(holder) == AsciiFold(name) : holder == name) ? id : New();
+    }
+
+    /// <summary>52 bits of the text's SHA-256, never 0.</summary>
+    private static long Hash(string text)
     {
         Span<byte> hash = stackalloc byte[32];
-        SHA256.HashData(Encoding.UTF8.GetBytes($"{source}\n{AsciiFold(name)}"), hash);
+        SHA256.HashData(Encoding.UTF8.GetBytes(text), hash);
         var id = BitConverter.ToInt64(hash) & ((1L << 52) - 1);
         return id == 0 ? 1 : id;
     }
 
-    /// <summary>Lower-cases A–Z only, as SQLite's NOCASE does (tag names are unique by it).</summary>
-    private static string AsciiFold(string s) => string.Create(s.Length, s, (span, src) =>
+    /// <summary>Lower-cases A–Z only, as SQLite's NOCASE does (paths and tag names are unique by it).</summary>
+    internal static string AsciiFold(string s) => string.Create(s.Length, s, (span, src) =>
     {
         for (var i = 0; i < src.Length; i++) span[i] = src[i] is >= 'A' and <= 'Z' ? (char)(src[i] + 32) : src[i];
     });

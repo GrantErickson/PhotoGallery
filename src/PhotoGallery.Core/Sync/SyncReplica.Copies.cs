@@ -1,0 +1,393 @@
+using System.Buffers;
+using System.IO.Compression;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using Dapper;
+using Microsoft.Data.Sqlite;
+using PhotoGallery.Core.Data;
+using PhotoGallery.Core.Media;
+
+namespace PhotoGallery.Core.Sync;
+
+/// <summary>
+/// Full copies of the library: written by the computer in charge (weekly, or when asked), they let a computer join (or
+/// be rebuilt) without reading every change file since the start, and let old change files go. Each is a list
+/// (<see cref="CopyManifest"/>) of pieces named by their content, so a new copy only writes the pieces that changed.
+/// </summary>
+public sealed partial class SyncReplica
+{
+    /// <summary>How many copies are kept.</summary>
+    public const int CopiesKept = 4;
+
+    /// <summary>Rows of a table below which it's one piece.</summary>
+    private const int SmallTable = 20_000;
+
+    /// <summary>
+    /// Writes a full copy of the library as this computer has it (after writing out what's waiting here), then lets
+    /// copies beyond the newest <see cref="CopiesKept"/> go. <paramref name="roots"/>: the library's folders, here.
+    /// </summary>
+    public async Task<string> WriteCopyAsync(IEnumerable<string> roots, CancellationToken ct = default)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            WriteChanges(new SyncResult());
+            var path = WriteCopy(roots.Select(Paths.ToShared).ToList(), ct);
+            PruneCopies(folder);
+            return path;
+        }
+        finally { _gate.Release(); }
+    }
+
+    private string WriteCopy(List<string> roots, CancellationToken ct)
+    {
+        Directory.CreateDirectory(folder.Copies);
+        using var db = database.Open();
+        using var tx = db.BeginTransaction(); // one snapshot: the rows and how far they include each computer's changes
+        var me = ComputerId(db, tx);
+        var @base = BaseStamp(db, tx);
+        var includes = db.Query<(string Key, long Value)>("SELECT Key, Value FROM _SyncMeta WHERE Key LIKE 'Read:%'", transaction: tx)
+            .ToDictionary(r => r.Key[5..], r => r.Value, StringComparer.Ordinal);
+        includes[me] = (Meta<long?>(db, tx, "NextFile") ?? 1) - 1;
+
+        var pieces = new List<CopyPiece>();
+        var mediaBuckets = new Dictionary<long, string>();
+        foreach (var table in SyncSchema.Read(db, tx))
+        {
+            ct.ThrowIfCancellationRequested();
+            var born = db.Query<(string Pk, long? Born, string? BornBy)>("SELECT Pk, Born, BornBy FROM _SyncRows WHERE Tbl = @Name AND Born IS NOT NULL", new { table.Name }, tx)
+                .ToDictionary(r => r.Pk, r => new Stamp(r.Born!.Value, r.BornBy ?? ""), StringComparer.Ordinal);
+            var cells = db.Query<(string Pk, string Col, long Clock, string By)>("SELECT Pk, Col, Clock, By FROM _SyncCells WHERE Tbl = @Name", new { table.Name }, tx)
+                .GroupBy(c => c.Pk, StringComparer.Ordinal)
+                .ToDictionary(g => g.Key, g => g.ToDictionary(c => c.Col, c => new Stamp(c.Clock, c.By), StringComparer.Ordinal), StringComparer.Ordinal);
+            var count = db.ExecuteScalar<long>($"SELECT count(*) FROM \"{table.Name}\"", transaction: tx);
+            var byMedia = table.Key[0] == "MediaId";
+
+            var writers = new Dictionary<string, PieceWriter>(StringComparer.Ordinal);
+            try
+            {
+                using var command = db.CreateCommand();
+                command.Transaction = tx;
+                command.CommandText = $"SELECT {SyncSchema.KeySql(table, $"\"{table.Name}\"")}, {string.Join(", ", table.Columns.Select(c => $"\"{c}\""))} " +
+                                      $"FROM \"{table.Name}\" ORDER BY {string.Join(", ", table.Key.Select(k => $"\"{k}\""))}";
+                using var reader = command.ExecuteReader();
+                var values = new object?[table.Columns.Length];
+                while (reader.Read())
+                {
+                    var key = reader.GetString(0);
+                    for (var i = 0; i < values.Length; i++) values[i] = reader.GetValue(i + 1);
+                    var bucket = count < SmallTable && table.Name != "Media"
+                        ? "all"
+                        : Bucket(table, values, born.TryGetValue(key, out var b) ? b : @base, byMedia, mediaBuckets);
+                    if (!writers.TryGetValue(bucket, out var writer)) writers[bucket] = writer = new PieceWriter(folder.Copies);
+                    writer.Row(key, Outgoing(table, values, table.Values),
+                        born.TryGetValue(key, out var stamp) && stamp.CompareTo(@base) != 0 ? stamp : null,
+                        cells.GetValueOrDefault(key));
+                }
+                foreach (var (bucket, writer) in writers.OrderBy(w => w.Key, StringComparer.Ordinal))
+                    pieces.Add(new CopyPiece(table.Name, writer.Complete(table.Name), writer.Rows));
+            }
+            finally
+            {
+                foreach (var writer in writers.Values) writer.Dispose();
+            }
+        }
+
+        // Rows removed, so a change from before their removal that arrives later can't bring them back.
+        using (var writer = new PieceWriter(folder.Copies))
+        {
+            foreach (var t in db.Query<(string Tbl, string Pk, long? Born, string? BornBy, long Died, string DiedBy)>(
+                         "SELECT Tbl, Pk, Born, BornBy, Died, DiedBy FROM _SyncRows WHERE Died IS NOT NULL ORDER BY Tbl, Pk", transaction: tx))
+                writer.Tombstone(t.Tbl, t.Pk, new Stamp(t.Died, t.DiedBy), t.Born is { } bc ? new Stamp(bc, t.BornBy ?? "") : null);
+            if (writer.Rows > 0) pieces.Add(new CopyPiece(Tombstones, writer.Complete(Tombstones), writer.Rows));
+        }
+
+        var made = DateTimeOffset.UtcNow;
+        var manifest = new CopyManifest { Made = made, By = me, Base = @base.ToString(), Includes = includes, Roots = roots, Pieces = pieces };
+        var name = $"{made:yyyy-MM-dd-HHmmss.fff}-{me}.json"; // newest last, by name
+        var temp = Path.Combine(folder.Copies, $"~{name}.partial");
+        File.WriteAllText(temp, JsonSerializer.Serialize(manifest, SyncJson.Default.CopyManifest));
+        var final = Path.Combine(folder.Copies, name);
+        File.Move(temp, final, overwrite: true);
+        tx.Commit();
+        return final;
+    }
+
+    private const string Tombstones = "Tombstones";
+
+    /// <summary>
+    /// Which piece a row goes in, so most pieces stay the same from one copy to the next: rows from before sharing (or with
+    /// small ids) by ranges of 10,000 ids; newer rows by the month they were made; rows about a photo with their photo.
+    /// </summary>
+    private static string Bucket(SyncTable table, object?[] values, Stamp born, bool byMedia, Dictionary<long, string> mediaBuckets)
+    {
+        var first = values[Array.IndexOf(table.Columns, table.Key[0])];
+        if (first is not long id) return "all";
+        if (table.Name != "Media" && byMedia && mediaBuckets.TryGetValue(id, out var bucket)) return bucket;
+        bucket = id < 1L << 32 ? $"{id / 10_000:D6}" : $"m{DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(0, born.Clock)):yyyyMM}";
+        if (table.Name == "Media") mediaBuckets[id] = bucket;
+        return bucket;
+    }
+
+    /// <summary>
+    /// Writes one piece: gzip-compressed JSON lines, named by a hash of what's in them, so a piece that's the same as
+    /// one already written is that one.
+    /// </summary>
+    private sealed class PieceWriter : IDisposable
+    {
+        private readonly string _folder, _temp;
+        private readonly FileStream _file;
+        private readonly GZipStream _gzip;
+        private readonly IncrementalHash _hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        private readonly ArrayBufferWriter<byte> _buffer = new(4096);
+        private readonly Utf8JsonWriter _json;
+        private bool _done;
+
+        public long Rows { get; private set; }
+
+        public PieceWriter(string folder)
+        {
+            _folder = folder;
+            _temp = Path.Combine(folder, $"~piece-{Guid.NewGuid():N}.partial");
+            _file = new FileStream(_temp, FileMode.Create, FileAccess.Write, FileShare.None);
+            _gzip = new GZipStream(_file, CompressionLevel.Optimal);
+            _json = new Utf8JsonWriter(_buffer, new JsonWriterOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        }
+
+        public void Row(string key, Dictionary<string, object?> values, Stamp? born, Dictionary<string, Stamp>? times)
+        {
+            _json.WriteStartObject();
+            _json.WritePropertyName("key");
+            _json.WriteRawValue(key, skipInputValidation: true);
+            _json.WritePropertyName("values");
+            SyncValues.Write(_json, values);
+            if (born is { } b) _json.WriteString("born", b.ToString());
+            if (times is { Count: > 0 })
+            {
+                _json.WriteStartObject("times");
+                foreach (var (column, stamp) in times.OrderBy(t => t.Key, StringComparer.Ordinal)) _json.WriteString(column, stamp.ToString());
+                _json.WriteEndObject();
+            }
+            _json.WriteEndObject();
+            EndLine();
+        }
+
+        public void Tombstone(string table, string key, Stamp died, Stamp? born)
+        {
+            _json.WriteStartObject();
+            _json.WriteString("table", table);
+            _json.WritePropertyName("key");
+            _json.WriteRawValue(key, skipInputValidation: true);
+            _json.WriteString("died", died.ToString());
+            if (born is { } b) _json.WriteString("born", b.ToString());
+            _json.WriteEndObject();
+            EndLine();
+        }
+
+        private void EndLine()
+        {
+            _json.Flush();
+            _json.Reset();
+            _buffer.Write("\n"u8);
+            _hash.AppendData(_buffer.WrittenSpan);
+            _gzip.Write(_buffer.WrittenSpan);
+            _buffer.ResetWrittenCount();
+            Rows++;
+        }
+
+        /// <summary>Finishes the piece and gives its file name (in the copies folder).</summary>
+        public string Complete(string table)
+        {
+            _json.Dispose();
+            _gzip.Dispose();
+            _file.Dispose();
+            _done = true;
+            var name = $"{table}-{Convert.ToHexStringLower(_hash.GetHashAndReset())[..16]}.jsonl.gz";
+            var final = Path.Combine(_folder, name);
+            if (File.Exists(final))
+            {
+                File.Delete(_temp);
+                File.SetLastWriteTimeUtc(final, DateTime.UtcNow); // in use again: not one to let go
+            }
+            else File.Move(_temp, final);
+            return name;
+        }
+
+        public void Dispose()
+        {
+            _hash.Dispose();
+            if (_done) return;
+            _json.Dispose();
+            _gzip.Dispose();
+            _file.Dispose();
+            try { File.Delete(_temp); } catch (IOException) { }
+        }
+    }
+
+    /// <summary>The newest full copy in the library folder (its path), if there is one.</summary>
+    public static string? LatestCopy(LibraryFolder folder) =>
+        Directory.Exists(folder.Copies)
+            ? Directory.EnumerateFiles(folder.Copies, "*.json").Where(p => !LibraryFolder.IsPartial(p)).Order(StringComparer.Ordinal).LastOrDefault()
+            : null;
+
+    public static CopyManifest ReadManifest(string path) =>
+        JsonSerializer.Deserialize(File.ReadAllText(path), SyncJson.Default.CopyManifest) ?? throw new InvalidDataException($"{path} is empty");
+
+    /// <summary>
+    /// Lets copies beyond the newest <see cref="CopiesKept"/> go, and the pieces no kept copy lists (once a day old, so
+    /// a copy being written meanwhile keeps its own).
+    /// </summary>
+    public static void PruneCopies(LibraryFolder folder)
+    {
+        if (!Directory.Exists(folder.Copies)) return;
+        var manifests = Directory.EnumerateFiles(folder.Copies, "*.json").Where(p => !LibraryFolder.IsPartial(p)).Order(StringComparer.Ordinal).ToList();
+        foreach (var old in manifests.Take(Math.Max(0, manifests.Count - CopiesKept)))
+            try { File.Delete(old); } catch (IOException) { }
+        var kept = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var path in manifests.Skip(Math.Max(0, manifests.Count - CopiesKept)))
+            try { kept.UnionWith(ReadManifest(path).Pieces.Select(p => p.File)); }
+            catch (Exception e) when (e is IOException or JsonException or InvalidDataException) { return; } // unsure what's in use: keep everything
+        foreach (var piece in Directory.EnumerateFiles(folder.Copies, "*.jsonl.gz"))
+            if (!kept.Contains(Path.GetFileName(piece)) && File.GetLastWriteTimeUtc(piece) < DateTime.UtcNow.AddDays(-1))
+                try { File.Delete(piece); } catch (IOException) { }
+    }
+
+    /// <summary>
+    /// Lets this computer's change files go once the newest copy includes them and they're older than
+    /// <see cref="KeepChanges"/> (only it writes or removes them). Returns how many went.
+    /// </summary>
+    public int PruneOwnChanges()
+    {
+        if (LatestCopy(folder) is not { } latest) return 0;
+        var me = Id;
+        var included = ReadManifest(latest).Includes.GetValueOrDefault(me);
+        var removed = 0;
+        foreach (var number in folder.ChangeFileNumbers(me).Where(n => n <= included))
+            if (folder.ChangeFile(me, number) is { } path && File.GetLastWriteTimeUtc(path) < DateTime.UtcNow - KeepChanges)
+                try { File.Delete(path); removed++; } catch (IOException) { }
+        return removed;
+    }
+
+    /// <summary>
+    /// Makes <paramref name="target"/> (a new, migrated database) the library as a full copy has it, ready to take in the
+    /// change files written since. A new computer gets a new id; one being rebuilt passes its own (<paramref name="computer"/>),
+    /// and reads its own change files the copy didn't have. Returns the library's folders on this computer.
+    /// </summary>
+    public static List<string> Join(string manifestPath, LibraryFolder folder, GalleryDatabase target, string? name = null, string? computer = null)
+    {
+        var manifest = ReadManifest(manifestPath);
+        if (manifest.Format > LibraryFolder.Format) throw new InvalidDataException("The library was shared by a newer version of Photo Gallery: update this one first");
+        var paths = target.Paths;
+        using var db = target.Open();
+        db.Execute("PRAGMA foreign_keys=OFF");
+        try
+        {
+            using var tx = db.BeginTransaction();
+            var me = EnableIn(db, tx, name, computer);
+            db.Execute("INSERT INTO _SyncQuiet (X) VALUES (1)", transaction: tx);
+            var tables = SyncSchema.Read(db, tx).ToDictionary(t => t.Name, StringComparer.Ordinal);
+            var seen = manifest.Made.ToUnixTimeMilliseconds();
+            foreach (var piece in manifest.Pieces)
+            {
+                var path = Path.Combine(folder.Copies, piece.File);
+                if (piece.Table == Tombstones)
+                {
+                    foreach (var line in PieceLines(path))
+                    {
+                        var died = Stamp.Parse(line.GetProperty("died").GetString()!);
+                        var born = line.TryGetProperty("born", out var b) ? Stamp.Parse(b.GetString()!) : (Stamp?)null;
+                        db.Execute("INSERT OR REPLACE INTO _SyncRows (Tbl, Pk, Born, BornBy, Died, DiedBy) VALUES (@table, @key, @bornClock, @bornBy, @Clock, @Computer)",
+                            new { table = line.GetProperty("table").GetString(), key = line.GetProperty("key").GetRawText(), bornClock = born?.Clock, bornBy = born?.Computer, died.Clock, died.Computer }, tx);
+                    }
+                    continue;
+                }
+                if (!tables.TryGetValue(piece.Table, out var table)) continue; // a table this version doesn't have
+                using var insert = new RowInserter(db, tx, table, paths);
+                foreach (var line in PieceLines(path))
+                {
+                    var key = line.GetProperty("key").GetRawText();
+                    insert.Row(KeyValues(key), SyncValues.Read(line.GetProperty("values")));
+                    if (line.TryGetProperty("born", out var b))
+                    {
+                        var born = Stamp.Parse(b.GetString()!);
+                        seen = Math.Max(seen, born.Clock);
+                        db.Execute("INSERT OR REPLACE INTO _SyncRows (Tbl, Pk, Born, BornBy) VALUES (@Name, @key, @Clock, @Computer)", new { table.Name, key, born.Clock, born.Computer }, tx);
+                    }
+                    if (line.TryGetProperty("times", out var times))
+                        foreach (var t in times.EnumerateObject())
+                        {
+                            var stamp = Stamp.Parse(t.Value.GetString()!);
+                            seen = Math.Max(seen, stamp.Clock);
+                            db.Execute("INSERT OR REPLACE INTO _SyncCells (Tbl, Pk, Col, Clock, By) VALUES (@Name, @key, @column, @Clock, @Computer)",
+                                new { table.Name, key, column = t.Name, stamp.Clock, stamp.Computer }, tx);
+                        }
+                }
+            }
+            SetMeta(db, tx, "Base", manifest.Base);
+            foreach (var (other, last) in manifest.Includes) SetMeta(db, tx, $"Read:{other}", last);
+            var own = folder.ChangeFileNumbers(me);
+            SetMeta(db, tx, "NextFile", (own.Count > 0 ? own[^1] : manifest.Includes.GetValueOrDefault(me)) + 1);
+            SetMeta(db, tx, "Seen", seen);
+            db.Execute("DELETE FROM _SyncQuiet", transaction: tx);
+            SearchIndex.Rebuild(db, tx, db.Query<long>("SELECT Id FROM Media", transaction: tx).AsList());
+            tx.Commit();
+        }
+        finally { db.Execute("PRAGMA foreign_keys=ON"); }
+        return manifest.Roots.Select(paths.ToLocal).ToList();
+    }
+
+    private static IEnumerable<JsonElement> PieceLines(string path)
+    {
+        using var file = File.OpenRead(path);
+        using var gzip = new GZipStream(file, CompressionMode.Decompress);
+        using var reader = new StreamReader(gzip, Encoding.UTF8);
+        while (reader.ReadLine() is { } text)
+        {
+            if (text.Length == 0) continue;
+            using var doc = JsonDocument.Parse(text);
+            yield return doc.RootElement.Clone();
+        }
+    }
+
+    /// <summary>Inserts a table's rows from a copy with one prepared statement (made again if a row has other columns).</summary>
+    private sealed class RowInserter(SqliteConnection db, SqliteTransaction tx, SyncTable table, SyncPaths paths) : IDisposable
+    {
+        private SqliteCommand? _command;
+        private List<string>? _columns;
+
+        public void Row(object?[] key, Dictionary<string, object?> values)
+        {
+            var columns = values.Keys.Where(c => table.Columns.Contains(c) && !table.Key.Contains(c)).ToList();
+            if (_command is null || !columns.SequenceEqual(_columns!))
+            {
+                _command?.Dispose();
+                _columns = columns;
+                var all = table.Key.Concat(columns).Concat(table.Local).ToList();
+                _command = db.CreateCommand();
+                _command.Transaction = tx;
+                _command.CommandText = $"INSERT OR REPLACE INTO \"{table.Name}\" ({string.Join(", ", all.Select(c => $"\"{c}\""))}) VALUES ({string.Join(", ", all.Select((_, i) => $"$v{i}"))})";
+                for (var i = 0; i < all.Count; i++) _command.Parameters.Add(new SqliteParameter($"$v{i}", null));
+                _command.Prepare();
+            }
+            var p = 0;
+            foreach (var k in key) _command.Parameters[p++].Value = k ?? DBNull.Value;
+            foreach (var c in columns)
+                _command.Parameters[p++].Value = values[c] is string s && table.PathColumns.Contains(c) ? paths.ToLocal(s) : values[c] ?? DBNull.Value;
+            foreach (var local in table.Local) _command.Parameters[p++].Value = Local(local, values) ?? DBNull.Value;
+            _command.ExecuteNonQuery();
+        }
+
+        private object? Local(string column, Dictionary<string, object?> values)
+        {
+            if (table.Name == "Media" && column == "OnlineOnly")
+            {
+                var path = values.GetValueOrDefault("Path") is string s ? paths.ToLocal(s) : null;
+                return path is not null && File.Exists(path) && !CloudFiles.IsOnlineOnly(path) ? 0L : 1L;
+            }
+            return null;
+        }
+
+        public void Dispose() => _command?.Dispose();
+    }
+}

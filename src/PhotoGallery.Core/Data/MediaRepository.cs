@@ -78,12 +78,13 @@ public sealed class MediaRepository(GalleryDatabase database)
             parentId = EnsureFolder(db, tx, cache, parent, root);
 
         var name = isRoot ? folder : Path.GetFileName(folder);
+        // In a shared library, an id made from the path: another computer adding the same folder makes the same row.
         id = db.ExecuteScalar<long>(
             """
-            INSERT INTO Folders (ParentId, Path, Name) VALUES (@parentId, @folder, @name)
+            INSERT INTO Folders (Id, ParentId, Path, Name) VALUES (@newId, @parentId, @folder, @name)
             ON CONFLICT(Path) DO UPDATE SET ParentId = excluded.ParentId
             RETURNING Id
-            """, new { parentId, folder, name }, tx);
+            """, new { newId = Sync.SyncIds.ForFolder(db, tx, folder, database.Paths), parentId, folder, name }, tx);
         cache[folder] = id;
         return id;
     }
@@ -96,12 +97,15 @@ public sealed class MediaRepository(GalleryDatabase database)
     /// </summary>
     public void Upsert(SqliteConnection db, SqliteTransaction tx, MediaItem item, string folderPath)
     {
+        // In a shared library a new file gets an id made from its path, so another computer adding it makes the same row
+        // (0, unshared: the next number).
+        item.Id = Sync.SyncIds.ForMedia(db, tx, item.Path, database.Paths) ?? 0;
         item.Id = db.ExecuteScalar<long>(
             """
-            INSERT INTO Media (FolderId, Path, FileName, FileSize, FileModified, Kind, DateTaken, UtcOffset, DateSource, Width,
+            INSERT INTO Media (Id, FolderId, Path, FileName, FileSize, FileModified, Kind, DateTaken, UtcOffset, DateSource, Width,
                                Height, Orientation, DurationMs, CameraMake, CameraModel, Latitude, Longitude, IsScreenshot,
                                ContentId, MotionOffset, MotionLength, Motion, OnlineOnly)
-            VALUES (@FolderId, @Path, @FileName, @FileSize, @FileModified, @Kind, @DateTaken, @UtcOffset, @DateSource, @Width,
+            VALUES (nullif(@Id, 0), @FolderId, @Path, @FileName, @FileSize, @FileModified, @Kind, @DateTaken, @UtcOffset, @DateSource, @Width,
                     @Height, @Orientation, @DurationMs, @CameraMake, @CameraModel, @Latitude, @Longitude, @IsScreenshot,
                     @ContentId, @MotionOffset, @MotionLength, @Motion, @OnlineOnly)
             ON CONFLICT(Path) DO UPDATE SET
