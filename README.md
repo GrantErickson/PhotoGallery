@@ -418,7 +418,7 @@ Deleting that folder resets the app; your photos aren't touched. Caches are neve
 | `docs/store-plan.md` | What it would take to publish in the Microsoft Store |
 | `docs/remote-testing.md` | How to test remote access from another computer |
 | `docs/web-plan.md` | The plan for the family: publish to OneDrive first (built), then Photo Gallery on the web for search (Cloudflare, two logins, backups to OneDrive), maybe an iPhone app |
-| `docs/cloud-plan.md` | The plan for the library in Azure: each PC keeps its own copy, kept in step through the cloud; the web app and bots served from there (costs, timings, phases) |
+| `docs/cloud-plan.md` | The plan for sharing the library between computers through a OneDrive folder: each PC keeps its own copy, kept in step by change files and weekly full copies; one computer indexes (format, timings, phases) |
 
 ## Credits
 
