@@ -47,7 +47,7 @@ public sealed class PoiService(AppServices services)
     {
         while (true)
         {
-            if (!services.Settings.NamePlacesFromOsm)
+            if (!services.Settings.NamePlacesFromOsm || !services.Sharing.InCharge) // a shared library: the computer in charge looks them up
             {
                 IsWorking = false;
                 StateChanged?.Invoke();

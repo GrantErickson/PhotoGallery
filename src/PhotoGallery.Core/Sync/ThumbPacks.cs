@@ -32,9 +32,9 @@ public sealed class ThumbPacks(GalleryDatabase database, LibraryFolder folder, s
 
     /// <summary>
     /// Packs the thumbnails this computer made that no pack has as their photos are now (only of photos on its disk: any
-    /// other was taken from a pack). Returns how many went into packs.
+    /// other was taken from a pack), at most <paramref name="maxPacks"/> packs of them at a time. Returns how many went into packs.
     /// </summary>
-    public int Write(CancellationToken ct = default)
+    public int Write(CancellationToken ct = default, int maxPacks = int.MaxValue)
     {
         string me;
         List<Waiting> waiting;
@@ -44,7 +44,7 @@ public sealed class ThumbPacks(GalleryDatabase database, LibraryFolder folder, s
             waiting = db.Query<Waiting>(WaitingSql).AsList();
         }
         var written = 0;
-        foreach (var chunk in waiting.Where(w => ThumbnailCache.HasCurrent(thumbnails, w.Id)).Chunk(PackSize))
+        foreach (var chunk in waiting.Where(w => ThumbnailCache.HasCurrent(thumbnails, w.Id)).Chunk(PackSize).Take(maxPacks))
         {
             ct.ThrowIfCancellationRequested();
             var number = NextPack(me);

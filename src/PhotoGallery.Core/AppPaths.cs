@@ -3,10 +3,15 @@ using System.Text.Json.Nodes;
 
 namespace PhotoGallery.Core;
 
-/// <summary>Where the app keeps its database, caches and settings (%LocalAppData%\PhotoGallery).</summary>
+/// <summary>
+/// Where the app keeps its database, caches and settings (%LocalAppData%\PhotoGallery). PHOTOGALLERY_DATA names another
+/// folder, so a test can run copies of the app as separate computers (each its own database and settings) on one PC.
+/// </summary>
 public sealed class AppPaths(string root)
 {
-    public static AppPaths Default { get; } = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoGallery"));
+    public static AppPaths Default { get; } = new(Environment.GetEnvironmentVariable("PHOTOGALLERY_DATA") is { Length: > 0 } data
+        ? Path.GetFullPath(data)
+        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoGallery"));
 
     public string Root { get; } = root;
     public string Database => Path.Combine(Root, "gallery.db");
@@ -18,6 +23,8 @@ public sealed class AppPaths(string root)
     /// <summary>Videos being compressed (one at a time) before they're checked and put in the original's place.</summary>
     public string Compression => Path.Combine(Root, "compress");
     public string Settings => Path.Combine(Root, "settings.json");
+    /// <summary>Face pictures of people (made from their photos when shown).</summary>
+    public string Faces => Path.Combine(Root, "faces");
 
     public void EnsureCreated()
     {
@@ -65,6 +72,8 @@ public sealed class AppSettings
     public bool FindSimilarInBackground { get; set; } = true;
     /// <summary>FFmpeg's folder (or ffmpeg.exe), for compressing videos; null finds it on PATH or where winget put it.</summary>
     public string? FfmpegPath { get; set; }
+    /// <summary>The folder in OneDrive this library is shared through with other computers, if it is (Settings › Share this library).</summary>
+    public string? SharedLibraryFolder { get; set; }
     /// <summary>Remote access (host): other computers on the network may open this library, with the passphrase.</summary>
     public bool RemoteEnabled { get; set; }
     public int RemotePort { get; set; } = 47813;

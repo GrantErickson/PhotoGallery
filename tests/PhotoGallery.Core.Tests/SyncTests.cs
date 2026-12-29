@@ -912,6 +912,48 @@ public sealed class SyncTests : IDisposable
         Assert.Contains("2 of the library's photos", ComputerInCharge.WhyNot(laptop.Database, [laptop.Root])); // not on its disk yet
     }
 
+    [Fact]
+    public async Task A_library_joined_in_the_app_takes_the_old_ones_place_at_the_next_start()
+    {
+        var main = NewComputer(@"Q:\OneDrive");
+        Add(main, @"2024\a.jpg");
+        main.Replica.StartSharing("Main");
+        await main.Replica.WriteCopyAsync([main.Root], Ct);
+        Add(main, @"2024\b.jpg"); // after the copy: it comes in a change file
+        await main.SyncAsync();
+
+        // The kitchen PC's own library, and a thumbnail it made under one of its ids.
+        var paths = new AppPaths(Path.Combine(_temp, "kitchen"));
+        paths.EnsureCreated();
+        var before = NewComputer(@"C:\Users\me\OneDrive", database: paths.Database);
+        Add(before, @"old\x.jpg");
+        before.Database.CloseConnections();
+        Directory.CreateDirectory(Path.Combine(paths.Thumbnails, "01"));
+        File.WriteAllText(Path.Combine(paths.Thumbnails, "01", "1.jpg"), "made under the old ids");
+
+        var oneDrive = @"C:\Users\me\OneDrive";
+        var roots = await JoinedLibrary.PrepareAsync(paths, Folder, new SyncPaths([(oneDrive, "{OneDrive}")]), "Kitchen", ct: Ct);
+        Assert.Equal([Path.Combine(oneDrive, "Pictures")], roots);
+        Assert.True(JoinedLibrary.IsPending(paths));
+        Assert.Equal(1, Scalar(before, "SELECT count(*) FROM Media")); // the app goes on with the old one until it starts again
+        before.Database.CloseConnections();
+
+        var pending = JoinedLibrary.ApplyPending(paths);
+        Assert.Equal(Folder.Root, pending!.Folder);
+        Assert.Equal(roots, pending.Roots);
+        Assert.False(JoinedLibrary.IsPending(paths));
+        Assert.Single(Directory.GetFiles(paths.Root, "gallery.before-joining-*.db")); // kept, in case
+        Assert.Empty(Directory.GetFiles(paths.Thumbnails, "*", SearchOption.AllDirectories));
+        Assert.Null(JoinedLibrary.ApplyPending(paths)); // once only
+
+        var kitchen = NewComputer(oneDrive, database: paths.Database);
+        Assert.Equal("Kitchen", kitchen.Replica.Name);
+        Assert.NotEqual(main.Id, kitchen.Id);
+        Assert.Equal(
+            [Path.Combine(oneDrive, @"Pictures\2024\a.jpg"), Path.Combine(oneDrive, @"Pictures\2024\b.jpg")],
+            kitchen.Media.Query(new MediaFilter()).Select(m => kitchen.Media.GetPath(m.Id)).Order());
+    }
+
     // ---------- Thumbnails ----------
 
     private static byte[] Thumb(string what) => [0xFF, 0xD8, .. System.Text.Encoding.ASCII.GetBytes(what), 0xFF, 0xD9];

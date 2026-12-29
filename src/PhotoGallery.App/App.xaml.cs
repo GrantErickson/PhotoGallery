@@ -93,6 +93,18 @@ public partial class App : Application
 
     private static async Task StartBackgroundWorkAsync(AppServices services, Task signIn, TimeSpan settle)
     {
+        services.Sharing.Start(); // what the other computers did meanwhile, and this one's changes from now on
+        // Taking charge of a shared library: the jobs only one computer does start here (and stop on the one that let go).
+        services.Sharing.ChargeChanged += () =>
+        {
+            if (!services.Sharing.InCharge) return;
+            services.Indexing.RequestIndex(); // removing photos that are gone
+            services.CloudSync.SyncIfStale();
+            services.PeopleChanges.Nudge();
+            services.Publishing.Nudge();
+            services.PlacesOnline.Nudge();
+            services.Compression.Nudge();
+        };
         services.Indexing.Start();
         if (services.Settings.RemoteEnabled) _ = services.Remote.ApplyAsync();
         await signIn;

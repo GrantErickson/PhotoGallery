@@ -48,6 +48,11 @@ public sealed class CloudSyncService(AppServices services)
             StatusChanged?.Invoke("Another copy of Photo Gallery is open, and syncs with OneDrive until it closes.");
             return;
         }
+        if (!services.Sharing.InCharge)
+        {
+            StatusChanged?.Invoke("The computer in charge of the shared library reads tags and people from OneDrive.");
+            return;
+        }
         if (Interlocked.Exchange(ref _running, 1) == 1) return;
         _ = Task.Run(async () =>
         {

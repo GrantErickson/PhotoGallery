@@ -18,6 +18,9 @@ public sealed class SyncPaths
     public static SyncPaths None { get; } = new([]);
 
     /// <summary>This computer's OneDrive folder (the OneDrive environment variable), as <c>{OneDrive}</c>.</summary>
+    /// <summary>The OneDrive folder the app uses here (Settings), as <c>{OneDrive}</c>.</summary>
+    public static SyncPaths ForOneDrive(string? oneDrive) => oneDrive is { Length: > 0 } ? new([(oneDrive, "{OneDrive}")]) : None;
+
     public static SyncPaths ForThisComputer() =>
         Environment.GetEnvironmentVariable("OneDrive") is { Length: > 0 } oneDrive ? new([(oneDrive, "{OneDrive}")]) : None;
 

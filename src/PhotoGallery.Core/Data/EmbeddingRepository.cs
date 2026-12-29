@@ -60,6 +60,24 @@ public sealed class EmbeddingRepository(GalleryDatabase database)
         return new SimilarityIndex([.. ids], MemoryMarshal.Cast<byte, sbyte>(vectors.GetBuffer().AsSpan(0, (int)vectors.Length)).ToArray());
     }
 
+    /// <summary>Of these items, the ones with a current, readable embedding, and it (as <see cref="LoadIndex"/> takes them).</summary>
+    public Dictionary<long, sbyte[]> LoadCurrent(IEnumerable<long> ids)
+    {
+        using var db = database.Open();
+        var found = new Dictionary<long, sbyte[]>();
+        foreach (var chunk in ids.Chunk(500))
+        {
+            using var reader = db.ExecuteReader(
+                """
+                SELECT e.MediaId, e.Vector FROM Embeddings e JOIN Media m ON m.Id = e.MediaId
+                WHERE e.MediaId IN @chunk AND m.IsHidden = 0 AND e.FileSize = m.FileSize AND e.FileModified = m.FileModified AND length(e.Vector) = @size
+                """, new { chunk, size = Embedding.Dimensions });
+            while (reader.Read())
+                found[reader.GetInt64(0)] = MemoryMarshal.Cast<byte, sbyte>((byte[])reader.GetValue(1)).ToArray();
+        }
+        return found;
+    }
+
     /// <summary>How many items have an embedding, of those the background work covers.</summary>
     public (int Done, int Total) GetProgress()
     {

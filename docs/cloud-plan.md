@@ -237,7 +237,7 @@ each result is tied to the file's size and time, so a file that does change is d
 | A computer joins | downloads 281 MB, then loads about 17,000 rows a second (*measured*): about 2 minutes; thumbnails in the background |
 | Noting changes | about 0.1 ms more per write statement, 2.4 µs per row in a statement that writes many (*measured*) |
 | Day to day | a rating: one line of 1–2 KB; 1,000 newly indexed photos: about 3 MB, 1 MB compressed (*estimate*, from the averages) |
-| A change reaching the other computers | OneDrive's delay for a small file plus a few seconds (*to be measured* in phase 2) |
+| A change reaching the other computers | 5 seconds after the last of a burst, plus OneDrive's delay for a small file (*measured* without OneDrive: 17 ms from file to the other app; OneDrive's delay *to be measured*) |
 | Browsing, filters, search | each computer's own database, as today |
 
 ## Options considered
@@ -268,20 +268,28 @@ Each phase ends with something that can be tried.
    *Still to do:* a trial between this PC and the kitchen PC through a test folder in OneDrive, on a scratch copy of
    the library, to measure OneDrive's delay.
 3. **Full copies**, *built* with phase 2: pieces and their lists, writing a copy, joining and rebuilding from one,
-   deleting old change files and pieces. Writing one weekly is part of phase 5.
+   deleting old change files and pieces; writing one weekly came with phase 5.
 4. **Thumbnails**, *built*: each computer packs the thumbnails it made from photos on its disk that no pack has as
    they are now; the shared table says which pack holds each, and which file and edit it shows; a computer showing a
    photo takes a current one from a pack before making one, and an out-of-date one only while it can't make one
    (marked, so it's made again once the photo is on its disk). Adds database version 28 (the ThumbPacks table): if
    main gets a version 28 first, this one is renumbered at the merge. Tested with two computers sharing a temporary
    folder, through edits made on either (35 tests in all).
-   *Still to do:* face pictures in packs, rewriting packs mostly made of replaced thumbnails during a full copy, and
-   (in phase 5) the computer in charge making the thumbnails no computer has made yet.
-5. **In the app**: Settings › Share this library (start on the main PC, join on another, the folder); choosing the
-   computer in charge, with its check; who does which work (the jobs that use outside services and removing photos
-   only on the computer in charge; on the others, what each chooses, none on battery; photos only in OneDrive added
-   from their names); when each computer was last heard from; only the text half of the search model on computers
-   that don't make search data; warnings when the library folder isn't kept on the computer.
+   *Still to do:* face pictures in packs, and rewriting packs mostly made of replaced thumbnails during a full copy.
+5. **In the app**, *partly built*: Settings › Share this library (start on the main PC, join on another, rebuild a
+   computer that was away too long, each computer and when it was last heard from, putting this computer in charge
+   with its check); the library folder set to "Always keep on this device"; this computer's changes written once
+   they stop coming for 5 seconds (or after a minute of them), the others' taken in as they arrive (watching the
+   folder, and every minute), and what they changed shown (views, thumbnails, similar photos); thumbnails packed a
+   few packs at a time; on the computer in charge, a full copy every week and old files let go; the jobs that use
+   outside services (OneDrive's people and tags, publishing, place names, compressing videos, estimated dates and
+   locations) and removing a library folder only on the computer in charge. A joined library takes the old one's
+   place the next time the app starts (the old database kept, renamed; caches under the old ids cleared). Tried in
+   the app with two copies on scratch data on this PC (`PHOTOGALLERY_DATA` gives each its own data folder): sharing,
+   joining, handing over charge, and ratings each way, which arrived about 5 seconds after they were made.
+   *Still to do:* which work each computer does, and none on battery; only the text half of the search model on
+   computers that don't make search data; a warning when the library folder stops being kept on the computer; the
+   library folders themselves shared (each computer keeps its own list now, taken from the full copy when joining).
 6. **Bots**: the MCP tools on the Remote access server, with a key per bot. Doesn't depend on phases 2–5, so it can
    be built at any point.
 

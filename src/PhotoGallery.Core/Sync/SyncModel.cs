@@ -55,6 +55,9 @@ public sealed class SyncResult
     public HashSet<long> Media { get; } = [];
     public HashSet<long> Removed { get; } = [];
 
+    /// <summary>Items whose thumbnail is out of date here: edited elsewhere, or another computer packed a newer one.</summary>
+    public HashSet<long> Thumbnails { get; } = [];
+
     /// <summary>Items whose embedding changed or went (for the similarity index in memory).</summary>
     public HashSet<long> Embeddings { get; } = [];
 

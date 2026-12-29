@@ -108,6 +108,13 @@ public sealed class PublishService(AppServices services)
     {
         while (true)
         {
+            if (!services.Sharing.InCharge) // a shared library: the computer in charge publishes what was made on any of them
+            {
+                IsWorking = false;
+                Problem = null;
+                await _wake.WaitAsync(Every);
+                continue;
+            }
             if (DateTime.UtcNow - _albumsRead >= AlbumsAtMost) await SyncAlbumsAsync();
             var more = false;
             var options = Options;

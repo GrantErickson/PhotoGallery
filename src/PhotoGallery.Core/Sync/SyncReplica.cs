@@ -711,7 +711,7 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
     /// <summary>What merged rows touched, so the full-text index and what's kept in memory can follow.</summary>
     internal sealed class Touched
     {
-        private readonly HashSet<long> _media = [], _gone = [], _embeddings = [];
+        private readonly HashSet<long> _media = [], _gone = [], _embeddings = [], _thumbnails = [];
         private readonly Dictionary<string, HashSet<long>> _owners = new(StringComparer.Ordinal); // Tags, People… → their ids
         private readonly HashSet<string> _tables = new(StringComparer.Ordinal);
 
@@ -744,6 +744,7 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
             {
                 _media.Add(id);
                 if (table == "Embeddings") _embeddings.Add(id);
+                if (table is "Edits" or "ThumbPacks") _thumbnails.Add(id);
             }
             else if (Owners.ContainsKey(table))
             {
@@ -769,6 +770,7 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
             result.Media.ExceptWith(_gone);
             result.Removed.UnionWith(_gone);
             result.Embeddings.UnionWith(_embeddings);
+            result.Thumbnails.UnionWith(_thumbnails.Except(_gone));
             result.Tables.UnionWith(_tables);
         }
     }

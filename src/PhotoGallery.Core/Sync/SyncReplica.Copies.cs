@@ -233,6 +233,19 @@ public sealed partial class SyncReplica
             ? Directory.EnumerateFiles(folder.Copies, "*.json").Where(p => !LibraryFolder.IsPartial(p)).Order(StringComparer.Ordinal).LastOrDefault()
             : null;
 
+    /// <summary>When the newest full copy was made; null if there's none (or it can't be read).</summary>
+    public static DateTimeOffset? LatestCopyMade(LibraryFolder folder)
+    {
+        try
+        {
+            return LatestCopy(folder) is { } path ? ReadManifest(path).Made : null;
+        }
+        catch (Exception e) when (e is IOException or JsonException or InvalidDataException)
+        {
+            return null;
+        }
+    }
+
     public static CopyManifest ReadManifest(string path) =>
         JsonSerializer.Deserialize(File.ReadAllText(path), SyncJson.Default.CopyManifest) ?? throw new InvalidDataException($"{path} is empty");
 
