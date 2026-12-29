@@ -159,11 +159,13 @@ it has; the computer in charge, with every photo, makes all the rest.
 - Only a thumbnail no pack has yet (or one that's out of date) goes into a pack, so two computers don't both share the
   same photo's.
 - Packs are never edited. A thumbnail made again (an edit, a rotation, a new version of the file) goes into a new
-  pack; packs mostly made of replaced thumbnails are rewritten during a full copy.
-- Which pack holds each photo's thumbnail is a shared table, so it travels with the other changes.
+  pack; packs mostly made of replaced thumbnails are rewritten during a full copy (*still to do*).
+- Which pack holds each photo's thumbnail, and which version of the photo it shows, is a shared table, so it
+  travels with the other changes. A computer showing a photo takes a pack's thumbnail if it shows the photo as it is
+  now; an older one only while it can't make one itself, until it can. *Built* (phase 4).
 - Each computer keeps the packs and copies thumbnails into its own cache as it shows them. A laptop short of space
   can leave the packs online-only and download one the first time it shows a photo from it.
-- Face pictures (14 MB today) go the same way.
+- Face pictures (14 MB today) go the same way (*still to do*).
 - Motion clips of live photos stay per computer, fetched when played, as today.
 
 ## On each computer
@@ -256,7 +258,7 @@ Each phase ends with something that can be tried.
 1. **Sync engine**, *built* (commit `91af3bb`): noting changes, the merging rules, ids, path translation, updating the
    local indexes. 15 tests with several copies of a library syncing through a stand-in hub, and measured on a copy of
    the real library.
-2. **The library folder**, *built* (commits `0845444` and the one after): writing and reading change files (renamed
+2. **The library folder**, *built* (commits `0845444` and `d77de45`): writing and reading change files (renamed
    into place, half-written files left for later), merging on each computer (when each row and field last changed),
    the clock rule, the "made first is kept" rule, ids made from names (only once a library is shared; one that isn't
    numbers its rows as before), whether a photo is on disk kept per computer, the format number, the README; and the
@@ -267,8 +269,14 @@ Each phase ends with something that can be tried.
    the library, to measure OneDrive's delay.
 3. **Full copies**, *built* with phase 2: pieces and their lists, writing a copy, joining and rebuilding from one,
    deleting old change files and pieces. Writing one weekly is part of phase 5.
-4. **Thumbnails and face pictures**: packs written by each computer for what it made, the shared table of where each
-   one is, copying into each computer's cache.
+4. **Thumbnails**, *built*: each computer packs the thumbnails it made from photos on its disk that no pack has as
+   they are now; the shared table says which pack holds each, and which file and edit it shows; a computer showing a
+   photo takes a current one from a pack before making one, and an out-of-date one only while it can't make one
+   (marked, so it's made again once the photo is on its disk). Adds database version 28 (the ThumbPacks table): if
+   main gets a version 28 first, this one is renumbered at the merge. Tested with two computers sharing a temporary
+   folder, through edits made on either (35 tests in all).
+   *Still to do:* face pictures in packs, rewriting packs mostly made of replaced thumbnails during a full copy, and
+   (in phase 5) the computer in charge making the thumbnails no computer has made yet.
 5. **In the app**: Settings › Share this library (start on the main PC, join on another, the folder); choosing the
    computer in charge, with its check; who does which work (the jobs that use outside services and removing photos
    only on the computer in charge; on the others, what each chooses, none on battery; photos only in OneDrive added

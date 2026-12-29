@@ -454,6 +454,20 @@ public sealed class GalleryDatabase
         """
         ALTER TABLE Media ADD COLUMN DateFromId INTEGER REFERENCES Media(Id) ON DELETE SET NULL;
         """,
+        // v28: where a shared library's thumbnails are (Sync.ThumbPacks): which computer's pack holds each photo's, where
+        // in it, and the file and edit it shows (Edits.Modified, 0 for none), so an out-of-date one is made again.
+        """
+        CREATE TABLE ThumbPacks (
+            MediaId      INTEGER PRIMARY KEY REFERENCES Media(Id) ON DELETE CASCADE,
+            Computer     TEXT NOT NULL,
+            Pack         INTEGER NOT NULL,
+            Offset       INTEGER NOT NULL,
+            Length       INTEGER NOT NULL,
+            FileSize     INTEGER NOT NULL,
+            FileModified INTEGER NOT NULL,
+            Edited       INTEGER NOT NULL
+        );
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

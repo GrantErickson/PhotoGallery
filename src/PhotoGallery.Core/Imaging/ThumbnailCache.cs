@@ -34,15 +34,34 @@ public sealed class ThumbnailCache : IDisposable
     /// </summary>
     public Func<long, string, CancellationToken, Task<SoftwareBitmap?>>? Renderer { get; set; }
 
+    /// <summary>
+    /// Optional, in a shared library: thumbnails other computers made (<see cref="Sync.ThumbPacks"/>), as JPEG, and whether
+    /// each shows the photo as it is now. A current one is taken before making one; an out-of-date one only when none can
+    /// be made here (the photo isn't on this disk), and it's marked stale so it's made again once it can be.
+    /// </summary>
+    public Func<long, CancellationToken, Task<(byte[] Jpeg, bool Current)?>>? Shared { get; set; }
+
     /// <summary>Raised when a thumbnail can't be produced (source path, error).</summary>
     public event Action<string, Exception>? Failed;
 
-    public string GetPath(long id) => Path.Combine(_root, (id & 0xFF).ToString("x2"), $"{id}.jpg");
+    public string GetPath(long id) => PathIn(_root, id);
 
+    public static string PathIn(string root, long id) => Path.Combine(root, (id & 0xFF).ToString("x2"), $"{id}.jpg");
+
+    private static string StaleMarker(string path) => path + ".stale";
+
+    /// <summary>The cache in <paramref name="root"/> has a thumbnail for the photo, made here or current when it came.</summary>
+    public static bool HasCurrent(string root, long id)
+    {
+        var path = PathIn(root, id);
+        return File.Exists(path) && !File.Exists(StaleMarker(path));
+    }
+
+    /// <summary>A thumbnail made before (not one kept from out of date: <see cref="GetOrCreateAsync"/> decides on those).</summary>
     public bool TryGetCached(long id, out string path)
     {
         path = GetPath(id);
-        return File.Exists(path);
+        return File.Exists(path) && (Shared is null || !File.Exists(StaleMarker(path))); // markers only come from packs
     }
 
     /// <summary>
@@ -52,6 +71,8 @@ public sealed class ThumbnailCache : IDisposable
     public async Task<string?> GetOrCreateAsync(long id, string sourcePath, CancellationToken ct = default, bool background = false)
     {
         if (TryGetCached(id, out var target)) return target;
+        // One kept from out of date: until the photo is on this disk, it's the best there is.
+        if (File.Exists(target) && (!File.Exists(sourcePath) || CloudFiles.IsOnlineOnly(sourcePath))) return target;
         if (background)
         {
             while (Volatile.Read(ref _interactive) > 0) await Task.Delay(100, ct);
@@ -62,38 +83,26 @@ public sealed class ThumbnailCache : IDisposable
         }
         try
         {
-            if (Renderer is { } renderer && await renderer(id, sourcePath, ct) is { } rendered)
+            var shared = Shared is { } fetch ? await fetch(id, ct) : null;
+            if (shared is { Current: true } current)
             {
-                using (rendered)
-                using (var opaque = SoftwareBitmap.Convert(rendered, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore))
-                    await WriteJpegAsync(target, encoder => encoder.SetSoftwareBitmap(opaque), ct);
+                await WriteBytesAsync(target, current.Jpeg, stale: false, ct);
                 return target;
             }
-
-            var pixels = await _shell.GetAsync(sourcePath, RequestedSize, ct);
-            if (pixels is not null)
-            {
-                await WriteJpegAsync(target, encoder => encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore,
-                    (uint)pixels.Width, (uint)pixels.Height, 96, 96, pixels.Bgra), ct);
-                return target;
-            }
-            // Decoding a cloud-only placeholder would download it; wait until OneDrive has it locally.
-            if (CloudFiles.IsOnlineOnly(sourcePath)) return null;
-
-            await _fallbackGate.WaitAsync(ct);
             try
             {
-                var file = await StorageFile.GetFileFromPathAsync(sourcePath);
-                using var bitmap = await FromCodecAsync(file) ?? await FromVideoAsync(file);
-                if (bitmap is null) return null;
-                using var opaque = SoftwareBitmap.Convert(bitmap, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
-                await WriteJpegAsync(target, encoder => encoder.SetSoftwareBitmap(opaque), ct);
+                if (await MakeAsync(id, sourcePath, target, ct)) return target;
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException && shared is not null)
+            {
+                Failed?.Invoke(sourcePath, ex);
+            }
+            if (shared is { } old)
+            {
+                await WriteBytesAsync(target, old.Jpeg, stale: true, ct);
                 return target;
             }
-            finally
-            {
-                _fallbackGate.Release();
-            }
+            return File.Exists(target) ? target : null; // the stale one, if there was one
         }
         catch (Exception ex) when (ex is not OperationCanceledException) // WinRT surfaces codec failures as COMException
         {
@@ -104,6 +113,53 @@ public sealed class ThumbnailCache : IDisposable
         {
             if (!background) Interlocked.Decrement(ref _interactive);
         }
+    }
+
+    /// <summary>Makes the thumbnail from the file (or the app's renderer); false if nothing here can.</summary>
+    private async Task<bool> MakeAsync(long id, string sourcePath, string target, CancellationToken ct)
+    {
+        if (Renderer is { } renderer && await renderer(id, sourcePath, ct) is { } rendered)
+        {
+            using (rendered)
+            using (var opaque = SoftwareBitmap.Convert(rendered, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore))
+                await WriteJpegAsync(target, encoder => encoder.SetSoftwareBitmap(opaque), ct);
+            return true;
+        }
+
+        var pixels = await _shell.GetAsync(sourcePath, RequestedSize, ct);
+        if (pixels is not null)
+        {
+            await WriteJpegAsync(target, encoder => encoder.SetPixelData(BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore,
+                (uint)pixels.Width, (uint)pixels.Height, 96, 96, pixels.Bgra), ct);
+            return true;
+        }
+        // Decoding a cloud-only placeholder would download it; wait until OneDrive has it locally.
+        if (CloudFiles.IsOnlineOnly(sourcePath)) return false;
+
+        await _fallbackGate.WaitAsync(ct);
+        try
+        {
+            var file = await StorageFile.GetFileFromPathAsync(sourcePath);
+            using var bitmap = await FromCodecAsync(file) ?? await FromVideoAsync(file);
+            if (bitmap is null) return false;
+            using var opaque = SoftwareBitmap.Convert(bitmap, BitmapPixelFormat.Bgra8, BitmapAlphaMode.Ignore);
+            await WriteJpegAsync(target, encoder => encoder.SetSoftwareBitmap(opaque), ct);
+            return true;
+        }
+        finally
+        {
+            _fallbackGate.Release();
+        }
+    }
+
+    private static async Task WriteBytesAsync(string target, byte[] jpeg, bool stale, CancellationToken ct)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(target)!);
+        var temp = target + $".{Environment.CurrentManagedThreadId}.tmp";
+        await File.WriteAllBytesAsync(temp, jpeg, ct);
+        File.Move(temp, target, overwrite: true);
+        if (stale) await File.WriteAllBytesAsync(StaleMarker(target), [], ct);
+        else File.Delete(StaleMarker(target));
     }
 
     private static async Task WriteJpegAsync(string target, Action<BitmapEncoder> setPixels, CancellationToken ct)
@@ -119,6 +175,7 @@ public sealed class ThumbnailCache : IDisposable
         await using (var fs = File.Create(temp))
             await output.AsStreamForRead().CopyToAsync(fs, ct);
         File.Move(temp, target, overwrite: true);
+        File.Delete(StaleMarker(target)); // made here: current
     }
 
     /// <summary>
@@ -198,6 +255,7 @@ public sealed class ThumbnailCache : IDisposable
             try
             {
                 File.Delete(GetPath(id));
+                File.Delete(StaleMarker(GetPath(id)));
             }
             catch (IOException)
             {

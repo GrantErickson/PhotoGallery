@@ -912,6 +912,94 @@ public sealed class SyncTests : IDisposable
         Assert.Contains("2 of the library's photos", ComputerInCharge.WhyNot(laptop.Database, [laptop.Root])); // not on its disk yet
     }
 
+    // ---------- Thumbnails ----------
+
+    private static byte[] Thumb(string what) => [0xFF, 0xD8, .. System.Text.Encoding.ASCII.GetBytes(what), 0xFF, 0xD9];
+
+    /// <summary>A thumbnail in a computer's cache, as if made there from the photo.</summary>
+    private static void PutThumb(string cache, long id, string what)
+    {
+        var path = Imaging.ThumbnailCache.PathIn(cache, id);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Thumb(what));
+    }
+
+    private static void Edit(Computer computer, long id, long modified)
+    {
+        using var db = computer.Database.Open();
+        db.Execute("INSERT INTO Edits (MediaId, OperationsJson, Modified) VALUES (@id, '[]', @modified) ON CONFLICT (MediaId) DO UPDATE SET Modified = excluded.Modified",
+            new { id, modified });
+    }
+
+    [Fact]
+    public async Task Thumbnails_go_into_packs_and_a_computer_without_the_photo_shows_them()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        var mainCache = Path.Combine(_temp, "main-thumbs");
+        var laptopCache = Path.Combine(_temp, "laptop-thumbs");
+        PutThumb(mainCache, a.Id, "a");
+        PutThumb(mainCache, b.Id, "b");
+        var onMain = new ThumbPacks(main.Database, Folder, mainCache);
+        var onLaptop = new ThumbPacks(laptop.Database, Folder, laptopCache);
+
+        Assert.Equal(2, onMain.Write());
+        Assert.Equal(0, onMain.Write()); // nothing waiting now
+        Assert.True(File.Exists(onMain.PackPath(main.Id, 1)));
+        await SyncAllAsync(main, laptop);
+        var got = await onLaptop.ReadAsync(a.Id, Ct);
+        Assert.Equal(Thumb("a"), got!.Value.Jpeg);
+        Assert.True(got.Value.Current);
+
+        using var cache = new Imaging.ThumbnailCache(laptopCache) { Shared = onLaptop.ReadAsync };
+        var path = await cache.GetOrCreateAsync(b.Id, laptop.Media.Get(b.Id)!.Path, Ct); // b isn't on the laptop's disk
+        Assert.Equal(Thumb("b"), File.ReadAllBytes(path!));
+        Assert.True(cache.TryGetCached(b.Id, out _));
+        Assert.Equal(0, onLaptop.Write()); // taken from a pack, of a photo not on its disk: nothing to pack
+
+        // Edited on the laptop: the packed one is out of date until a computer that has the photo makes it again.
+        Edit(laptop, a.Id, 1000);
+        await SyncAllAsync(laptop, main);
+        Assert.False((await onLaptop.ReadAsync(a.Id, Ct))!.Value.Current);
+        File.Delete(Imaging.ThumbnailCache.PathIn(mainCache, a.Id)); // the main PC forgets its own when the edit comes
+        Assert.Equal(0, onMain.Write());
+        PutThumb(mainCache, a.Id, "a edited"); // and makes it again when it's next shown
+        Assert.Equal(1, onMain.Write());
+        Assert.True(File.Exists(onMain.PackPath(main.Id, 2)));
+        await SyncAllAsync(main, laptop);
+        got = await onLaptop.ReadAsync(a.Id, Ct);
+        Assert.Equal(Thumb("a edited"), got!.Value.Jpeg);
+        Assert.True(got.Value.Current);
+    }
+
+    [Fact]
+    public async Task An_out_of_date_thumbnail_is_shown_until_a_current_one_can_be_had()
+    {
+        var (main, laptop, _, b) = await TwoComputersAsync();
+        var mainCache = Path.Combine(_temp, "main-thumbs");
+        var laptopCache = Path.Combine(_temp, "laptop-thumbs");
+        PutThumb(mainCache, b.Id, "b");
+        new ThumbPacks(main.Database, Folder, mainCache).Write();
+        Edit(main, b.Id, 2000); // edited on the main PC, and not made again yet
+        await SyncAllAsync(main, laptop);
+
+        var onLaptop = new ThumbPacks(laptop.Database, Folder, laptopCache);
+        using var cache = new Imaging.ThumbnailCache(laptopCache) { Shared = onLaptop.ReadAsync };
+        var source = laptop.Media.Get(b.Id)!.Path;
+        var path = await cache.GetOrCreateAsync(b.Id, source, Ct);
+        Assert.Equal(Thumb("b"), File.ReadAllBytes(path!)); // better than none
+        Assert.False(cache.TryGetCached(b.Id, out _)); // but not taken as current
+        Assert.Equal(path, await cache.GetOrCreateAsync(b.Id, source, Ct));
+        Assert.False(Imaging.ThumbnailCache.HasCurrent(laptopCache, b.Id));
+
+        PutThumb(mainCache, b.Id, "b edited");
+        new ThumbPacks(main.Database, Folder, mainCache).Write();
+        await SyncAllAsync(main, laptop);
+        cache.Invalidate([b.Id]); // as the app does when the change comes
+        path = await cache.GetOrCreateAsync(b.Id, source, Ct);
+        Assert.Equal(Thumb("b edited"), File.ReadAllBytes(path!));
+        Assert.True(cache.TryGetCached(b.Id, out _));
+    }
+
     // ---------- Paths and ids ----------
 
     [Fact]
