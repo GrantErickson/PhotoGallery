@@ -85,10 +85,16 @@ public sealed class PlaceRepository(GalleryDatabase database)
           <= p.RadiusMeters * p.RadiusMeters
         """;
 
-    /// <summary>Files one photo under the places it's at (when it's indexed or its location changes).</summary>
+    /// <summary>
+    /// Files one photo under the places it's at (when it's indexed or its location changes), touching only what changed:
+    /// in a shared library each row removed or added is a change for the other computers.
+    /// </summary>
     internal static void Refile(SqliteConnection db, SqliteTransaction tx, long mediaId)
     {
-        db.Execute("DELETE FROM MediaPlaces WHERE MediaId = @mediaId", new { mediaId }, tx);
-        db.Execute($"INSERT INTO MediaPlaces (MediaId, PlaceId) SELECT m.Id, p.Id FROM Media m, Places p WHERE m.Id = @mediaId AND {Within}", new { mediaId }, tx);
+        db.Execute($"""
+            DELETE FROM MediaPlaces WHERE MediaId = @mediaId
+                AND PlaceId NOT IN (SELECT p.Id FROM Media m, Places p WHERE m.Id = @mediaId AND {Within});
+            INSERT OR IGNORE INTO MediaPlaces (MediaId, PlaceId) SELECT m.Id, p.Id FROM Media m, Places p WHERE m.Id = @mediaId AND {Within};
+            """, new { mediaId }, tx);
     }
 }

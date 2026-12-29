@@ -1,4 +1,5 @@
 using System.Buffers;
+using System.Globalization;
 using System.IO.Compression;
 using System.Security.Cryptography;
 using System.Text;
@@ -61,7 +62,8 @@ public sealed partial class SyncReplica
             var cells = db.Query<(string Pk, string Col, long Clock, string By)>("SELECT Pk, Col, Clock, By FROM _SyncCells WHERE Tbl = @Name", new { table.Name }, tx)
                 .GroupBy(c => c.Pk, StringComparer.Ordinal)
                 .ToDictionary(g => g.Key, g => g.ToDictionary(c => c.Col, c => new Stamp(c.Clock, c.By), StringComparer.Ordinal), StringComparer.Ordinal);
-            var count = db.ExecuteScalar<long>($"SELECT count(*) FROM \"{table.Name}\"", transaction: tx);
+            var only = table.Only is null ? "" : $" WHERE {string.Format(table.Only, $"\"{table.Name}\"")}"; // not rows each computer keeps
+            var count = db.ExecuteScalar<long>($"SELECT count(*) FROM \"{table.Name}\"{only}", transaction: tx);
             var byMedia = table.Key[0] == "MediaId";
 
             var writers = new Dictionary<string, PieceWriter>(StringComparer.Ordinal);
@@ -70,7 +72,7 @@ public sealed partial class SyncReplica
                 using var command = db.CreateCommand();
                 command.Transaction = tx;
                 command.CommandText = $"SELECT {SyncSchema.KeySql(table, $"\"{table.Name}\"")}, {string.Join(", ", table.Columns.Select(c => $"\"{c}\""))} " +
-                                      $"FROM \"{table.Name}\" ORDER BY {string.Join(", ", table.Key.Select(k => $"\"{k}\""))}";
+                                      $"FROM \"{table.Name}\"{only} ORDER BY {string.Join(", ", table.Key.Select(k => $"\"{k}\""))}";
                 using var reader = command.ExecuteReader();
                 var values = new object?[table.Columns.Length];
                 while (reader.Read())
@@ -329,6 +331,10 @@ public sealed partial class SyncReplica
             var own = folder.ChangeFileNumbers(me);
             SetMeta(db, tx, "NextFile", (own.Count > 0 ? own[^1] : manifest.Includes.GetValueOrDefault(me)) + 1);
             SetMeta(db, tx, "Seen", seen);
+            // The copy's details were read from the files by the rules of now: this computer needn't read its own again.
+            db.Execute("INSERT OR REPLACE INTO SyncState (Key, Value) VALUES ('MetadataVersion', @metadata), ('UndatedVersion', @undated)",
+                new { metadata = Indexing.LibraryIndexer.MetadataVersion.ToString(CultureInfo.InvariantCulture),
+                      undated = Indexing.LibraryIndexer.UndatedVersion.ToString(CultureInfo.InvariantCulture) }, tx);
             db.Execute("DELETE FROM _SyncQuiet", transaction: tx);
             SearchIndex.Rebuild(db, tx, db.Query<long>("SELECT Id FROM Media", transaction: tx).AsList());
             tx.Commit();

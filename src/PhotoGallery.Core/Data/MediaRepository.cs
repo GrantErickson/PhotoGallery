@@ -59,6 +59,19 @@ public sealed class MediaRepository(GalleryDatabase database)
         db.Execute("INSERT INTO SyncState (Key, Value) VALUES (@key, @value) ON CONFLICT(Key) DO UPDATE SET Value = excluded.Value", new { key, value });
     }
 
+    /// <summary>
+    /// Notes that these files are only in OneDrive now, not on this computer's disk (their space was freed up), so nothing
+    /// reads them and makes OneDrive download them. Each computer's own: not a change for the others.
+    /// </summary>
+    public void MarkOnlineOnly(IReadOnlyCollection<long> ids)
+    {
+        if (ids.Count == 0) return;
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        foreach (var chunk in ids.Chunk(500)) db.Execute("UPDATE Media SET OnlineOnly = 1 WHERE Id IN @chunk", new { chunk }, tx);
+        tx.Commit();
+    }
+
     public Dictionary<string, long> GetFolderIds()
     {
         using var db = database.Open();

@@ -197,7 +197,9 @@ each result is tied to the file's size and time, so a file that does change is d
 **The computer in charge**, one at a time, also:
 
 - removes photos that are gone (a computer that doesn't sync some folders would otherwise think their photos were
-  deleted, and remove them everywhere);
+  deleted, and remove them everywhere). One it had on its disk goes as soon as its file does. One it never had may
+  still be on its way (another computer added it, and the change came before OneDrive brought the photo), so it goes
+  only once it has been missing for a week; *built*;
 - reads people and tags from OneDrive, and sends name changes made on any computer back to it;
 - publishes albums, tags, captions and favorites to OneDrive;
 - looks up places from OpenStreetMap, compresses videos, works out estimated dates and locations;
@@ -254,14 +256,17 @@ Each phase ends with something that can be tried.
 1. **Sync engine**, *built* (commit `91af3bb`): noting changes, the merging rules, ids, path translation, updating the
    local indexes. 15 tests with several copies of a library syncing through a stand-in hub, and measured on a copy of
    the real library.
-2. **The library folder**: writing and reading change files (renamed into place, half-written files left for
-   later), merging on each computer (when each row and field last changed), the clock rule, the "made first is kept"
-   rule, ids made from names, whether a photo is on disk kept per computer, the format number, the README. Tested
-   with several computers sharing a temporary folder, with files arriving late, out of order, twice and half-written.
-   Then a trial between this PC and the kitchen PC through a test folder in OneDrive, on a scratch copy of the
-   library, to measure OneDrive's delay.
-3. **Full copies**: pieces and their lists, writing a copy (weekly, on request), joining and rebuilding from one,
-   deleting old change files and pieces.
+2. **The library folder**, *built* (commits `0845444` and the one after): writing and reading change files (renamed
+   into place, half-written files left for later), merging on each computer (when each row and field last changed),
+   the clock rule, the "made first is kept" rule, ids made from names (only once a library is shared; one that isn't
+   numbers its rows as before), whether a photo is on disk kept per computer, the format number, the README; and the
+   indexer's part: any computer adds what's new and reads the files on its disk, a file only in OneDrive is known by
+   its name until a computer that has it reads it, and only the computer in charge removes. Tested with several
+   computers sharing a temporary folder, with files arriving late, out of order, twice and half-written (33 tests).
+   *Still to do:* a trial between this PC and the kitchen PC through a test folder in OneDrive, on a scratch copy of
+   the library, to measure OneDrive's delay.
+3. **Full copies**, *built* with phase 2: pieces and their lists, writing a copy, joining and rebuilding from one,
+   deleting old change files and pieces. Writing one weekly is part of phase 5.
 4. **Thumbnails and face pictures**: packs written by each computer for what it made, the shared table of where each
    one is, copying into each computer's cache.
 5. **In the app**: Settings › Share this library (start on the main PC, join on another, the folder); choosing the
@@ -284,7 +289,8 @@ Each phase ends with something that can be tried.
 - **Migrations that change data** (resetting a column, emptying a table to look things up again): they run on every
   computer without being noted as changes. The computers redo the work they reset (each for the photos it has) and share the results.
 - **A photo deleted on one computer** could be added again by another computer whose OneDrive hasn't removed the file
-  yet. A computer doesn't add back a file another computer removed unless the file has changed since.
+  yet. For two days after it hears of the removal, a computer doesn't add the file back unless it has changed since;
+  after that, a file still there is added again (put back from the recycle bin, say). *Built.*
 - **Name changes made on any computer** reach OneDrive only through the computer in charge (they're shared rows it
   sends), since only it uses the OneDrive web session.
 - **A computer copied from another's disk** would share its id: a computer that finds files in its own folder that it

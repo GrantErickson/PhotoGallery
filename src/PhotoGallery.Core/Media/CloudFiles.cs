@@ -22,4 +22,19 @@ public static class CloudFiles
             return false;
         }
     }
+
+    private const FileAttributes Pinned = (FileAttributes)0x80000;
+
+    /// <summary>OneDrive's "Always keep on this device" is set on the file or folder (<c>attrib +p</c>).</summary>
+    public static bool IsPinned(string path)
+    {
+        try
+        {
+            return (File.GetAttributes(path) & Pinned) != 0;
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 }

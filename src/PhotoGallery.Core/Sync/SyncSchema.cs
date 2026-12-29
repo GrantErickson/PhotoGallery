@@ -30,10 +30,14 @@ internal sealed record SyncTable(string Name, string[] Key, string[] Columns, st
 /// </summary>
 public static class SyncSchema
 {
+    /// <summary>SyncState rows each computer keeps for itself (before <see cref="Shared"/>, which uses it).</summary>
+    internal static readonly string[] LocalStates = ["TranscribingNow", "CompressionStaged", "MetadataVersion", "UndatedVersion"];
+
     /// <summary>
     /// The shared tables, with their path columns (translated by <see cref="SyncPaths"/>), for SyncState which rows stay on
-    /// each computer (what's being done there right now), and the columns each computer keeps for itself (whether the
-    /// file is on its disk). The full-text index isn't shared: each computer keeps its own.
+    /// each computer (what's being done there right now, and by which rules it last read the files on its disk), and the
+    /// columns each computer keeps for itself (whether the file is on its disk). The full-text index isn't shared: each
+    /// computer keeps its own.
     /// </summary>
     private static readonly (string Table, string[] Paths, string? Only, string[] Local)[] Shared =
     [
@@ -64,7 +68,7 @@ public static class SyncSchema
         ("PublishRefusals", [], null, []),
         ("AlbumsToPublish", [], null, []),
         ("ThumbPacks", [], null, []),
-        ("SyncState", [], "{0}.Key NOT IN ('TranscribingNow', 'CompressionStaged')", []),
+        ("SyncState", [], $"{{0}}.Key NOT IN ({string.Join(", ", LocalStates.Select(k => $"'{k}'"))})", []),
     ];
 
     /// <summary>When a change happens, in SQL: this computer's time in milliseconds since 1970, but never earlier than
@@ -104,6 +108,8 @@ public static class SyncSchema
             By    TEXT NOT NULL,
             PRIMARY KEY (Tbl, Pk, Col)
         ) WITHOUT ROWID;
+        CREATE TABLE IF NOT EXISTS _SyncMissing (MediaId INTEGER PRIMARY KEY, Since INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS _SyncGone (Path TEXT PRIMARY KEY COLLATE NOCASE, At INTEGER NOT NULL);
         """;
 
     /// <summary>This database is a copy of a shared library (<see cref="Enable"/>).</summary>

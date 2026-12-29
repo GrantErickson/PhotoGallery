@@ -463,6 +463,13 @@ public sealed class SyncTests : IDisposable
 
         Assert.Null(laptop.Media.GetSyncValue("TranscribingNow"));
         Assert.Equal("3", laptop.Media.GetSyncValue("MomentsVersion"));
+
+        await main.Replica.WriteCopyAsync([main.Root], Ct); // nor in a full copy
+        var kitchen = await JoinAsync(@"E:\OneDrive", "Kitchen");
+        Assert.Null(kitchen.Media.GetSyncValue("TranscribingNow"));
+        Assert.Equal("3", kitchen.Media.GetSyncValue("MomentsVersion"));
+        using var db = kitchen.Database.Open();
+        Assert.Equal(main.Id, ComputerInCharge.Id(db));
     }
 
     [Fact]
@@ -728,6 +735,181 @@ public sealed class SyncTests : IDisposable
         Assert.Equal([3L], Folder.ChangeFileNumbers(main.Id));
         var result = await away.SyncAsync();
         Assert.Equal([main.Id], result.Behind);
+    }
+
+    // ---------- Indexing ----------
+
+    /// <summary>A photo file with its date in it, written the same on every computer (OneDrive keeps the time it was written).</summary>
+    private static string PutFile(Computer computer, string relative, DateTime? taken = null, bool onlineOnly = false)
+    {
+        var path = Path.Combine(computer.Root, relative);
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        File.WriteAllBytes(path, Jpeg(taken ?? new DateTime(2024, 5, 1, 9, 0, 0)));
+        File.SetLastWriteTimeUtc(path, new DateTime(2024, 6, 1, 0, 0, 0, DateTimeKind.Utc));
+        if (onlineOnly) File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Offline); // as a placeholder
+        return path;
+    }
+
+    /// <summary>The smallest JPEG with a date taken: an Exif segment with DateTimeOriginal, and no picture.</summary>
+    private static byte[] Jpeg(DateTime taken)
+    {
+        var date = System.Text.Encoding.ASCII.GetBytes(taken.ToString("yyyy:MM:dd HH:mm:ss", System.Globalization.CultureInfo.InvariantCulture) + "\0");
+        var tiff = new List<byte>();
+        void U16(int v) { tiff.Add((byte)v); tiff.Add((byte)(v >> 8)); }
+        void U32(int v) { U16(v & 0xFFFF); U16(v >> 16); }
+        tiff.AddRange("II"u8.ToArray()); U16(42); U32(8);
+        U16(1); U16(0x8769); U16(4); U32(1); U32(26); U32(0);           // IFD0: where the Exif IFD is
+        U16(1); U16(0x9003); U16(2); U32(date.Length); U32(44); U32(0); // the Exif IFD: DateTimeOriginal
+        tiff.AddRange(date);
+        byte[] app1 = [.. "Exif\0\0"u8.ToArray(), .. tiff];
+        var length = app1.Length + 2;
+        return [0xFF, 0xD8, 0xFF, 0xE1, (byte)(length >> 8), (byte)length, .. app1, 0xFF, 0xD9];
+    }
+
+    private static Task<Indexing.IndexResult> IndexAsync(Computer computer) =>
+        new Indexing.LibraryIndexer(computer.Database, computer.Media).RunAsync([computer.Root], ct: Ct);
+
+    private static long IdOf(Computer computer, string name) => computer.Media.SearchWords(name).Single();
+
+    /// <summary>The main PC indexes a.jpg and b.jpg from its disk, shares the library and writes a copy; the laptop joins.</summary>
+    private async Task<(Computer Main, Computer Laptop)> IndexedComputersAsync()
+    {
+        var main = NewComputer(Path.Combine(_temp, "main-onedrive"));
+        PutFile(main, @"2024\a.jpg");
+        PutFile(main, @"2024\b.jpg");
+        await IndexAsync(main);
+        main.Replica.StartSharing("Main");
+        await main.Replica.WriteCopyAsync([main.Root], Ct);
+        var laptop = await JoinAsync(Path.Combine(_temp, "laptop-onedrive"), "Laptop");
+        return (main, laptop);
+    }
+
+    [Fact]
+    public async Task Any_computer_adds_new_photos_and_only_the_one_in_charge_removes_them()
+    {
+        var (main, laptop) = await IndexedComputersAsync();
+        Assert.True(ComputerInCharge.IsThisComputer(main.Database));
+        Assert.False(ComputerInCharge.IsThisComputer(laptop.Database));
+        var b = IdOf(main, "b.jpg");
+
+        PutFile(laptop, @"2024\a.jpg"); // OneDrive brought a.jpg to the laptop, not b.jpg
+        PutFile(laptop, @"2025\c.jpg", new DateTime(2025, 1, 2, 3, 4, 5)); // put in on the laptop
+        await IndexAsync(laptop);
+        Assert.NotNull(laptop.Media.Get(b)); // not on its disk, but the laptop isn't in charge
+        Assert.False(laptop.Media.Get(IdOf(laptop, "a.jpg"))!.OnlineOnly);
+        Assert.Equal(2, (await laptop.SyncAsync()).Written); // c.jpg and its folder: reading a.jpg there changed nothing
+
+        await main.SyncAsync();
+        var c = IdOf(main, "c.jpg");
+        Assert.Equal(MediaRepository.ToUnix(new DateTime(2025, 1, 2, 3, 4, 5)), main.Media.Get(c)!.DateTaken);
+        await IndexAsync(main); // its change came before OneDrive brought the file: it may be on its way
+        Assert.NotNull(main.Media.Get(c));
+
+        File.Delete(Path.Combine(main.Root, @"2024\b.jpg"));
+        await IndexAsync(main);
+        await SyncAllAsync(main, laptop);
+        Assert.Null(main.Media.Get(b));
+        Assert.Null(laptop.Media.Get(b));
+
+        // One that never reached the main PC's disk goes once it has been missing there a week (deleted before it got there).
+        using (var db = main.Database.Open()) db.Execute("UPDATE _SyncMissing SET Since = Since - @week", new { week = (long)TimeSpan.FromDays(8).TotalMilliseconds });
+        await IndexAsync(main);
+        await SyncAllAsync(main, laptop);
+        Assert.Null(laptop.Media.Get(c));
+
+        // Handing over: now the laptop removes, and the main PC doesn't.
+        ComputerInCharge.Take(laptop.Database);
+        await SyncAllAsync(laptop, main);
+        Assert.False(ComputerInCharge.IsThisComputer(main.Database));
+        var a = IdOf(main, "a.jpg");
+        File.Delete(Path.Combine(main.Root, @"2024\a.jpg"));
+        await IndexAsync(main);
+        Assert.NotNull(main.Media.Get(a));
+        File.Delete(Path.Combine(laptop.Root, @"2024\a.jpg"));
+        await IndexAsync(laptop);
+        await SyncAllAsync(laptop, main);
+        Assert.Null(main.Media.Get(a));
+    }
+
+    [Fact]
+    public async Task A_file_only_in_OneDrive_here_is_known_by_its_name_until_a_computer_that_has_it_reads_it()
+    {
+        var (main, laptop) = await IndexedComputersAsync();
+        var a = IdOf(main, "a.jpg");
+
+        PutFile(laptop, @"2024\a.jpg", onlineOnly: true); // known, with what the main PC read from it
+        PutFile(laptop, @"2025\20250704_101500.jpg", new DateTime(2025, 7, 4, 10, 15, 3), onlineOnly: true); // new
+        laptop.Media.SetSyncValue("MetadataVersion", null); // as after an update that reads files by new rules
+        await IndexAsync(laptop);
+        Assert.NotNull(laptop.Media.GetSyncValue("MetadataVersion"));
+        var got = laptop.Media.Get(a)!;
+        Assert.True(got.OnlineOnly);
+        Assert.Equal(DateSource.Exif, got.DateSource); // left alone
+        var guess = laptop.Media.Get(IdOf(laptop, "20250704_101500.jpg"))!;
+        Assert.Equal((DateSource.FileName, MediaRepository.ToUnix(new DateTime(2025, 7, 4, 10, 15, 0))), (guess.DateSource, guess.DateTaken));
+        await laptop.SyncAsync();
+
+        // The main PC hears of the new photo before OneDrive brings it, then reads it from its disk.
+        await main.SyncAsync();
+        Assert.True(main.Media.Get(guess.Id)!.OnlineOnly);
+        PutFile(main, @"2025\20250704_101500.jpg", new DateTime(2025, 7, 4, 10, 15, 3));
+        await IndexAsync(main);
+        await SyncAllAsync(main, laptop);
+        foreach (var computer in new[] { main, laptop })
+        {
+            var real = computer.Media.Get(guess.Id)!;
+            Assert.Equal((DateSource.Exif, MediaRepository.ToUnix(new DateTime(2025, 7, 4, 10, 15, 3))), (real.DateSource, real.DateTaken));
+        }
+
+        // Space freed up on the laptop: the file is only in OneDrive there now, which is the laptop's own business.
+        var path = PutFile(laptop, @"2024\b.jpg");
+        await IndexAsync(laptop);
+        Assert.False(laptop.Media.Get(IdOf(laptop, "b.jpg"))!.OnlineOnly);
+        File.SetAttributes(path, File.GetAttributes(path) | FileAttributes.Offline);
+        await IndexAsync(laptop);
+        Assert.True(laptop.Media.Get(IdOf(laptop, "b.jpg"))!.OnlineOnly);
+        Assert.Equal(0, (await laptop.SyncAsync()).Written);
+    }
+
+    [Fact]
+    public async Task A_photo_removed_elsewhere_isnt_added_back_from_a_file_OneDrive_hasnt_removed_yet()
+    {
+        var (main, laptop) = await IndexedComputersAsync();
+        var a = PutFile(laptop, @"2024\a.jpg");
+        var b = PutFile(laptop, @"2024\b.jpg");
+        await IndexAsync(laptop);
+
+        File.Delete(Path.Combine(main.Root, @"2024\a.jpg"));
+        File.Delete(Path.Combine(main.Root, @"2024\b.jpg"));
+        await IndexAsync(main);
+        await SyncAllAsync(main, laptop);
+        await IndexAsync(laptop); // the laptop's OneDrive hasn't removed them yet
+        Assert.Empty(laptop.Media.SearchWords("a.jpg"));
+        Assert.Empty(laptop.Media.SearchWords("b.jpg"));
+
+        File.SetLastWriteTimeUtc(a, DateTime.UtcNow.AddMinutes(1)); // changed since: a new photo
+        using (var db = laptop.Database.Open()) // and b is still there days later (put back from the recycle bin, say)
+            db.Execute("UPDATE _SyncGone SET At = At - @days WHERE Path = @b", new { days = (long)TimeSpan.FromDays(3).TotalMilliseconds, b });
+        await IndexAsync(laptop);
+        await SyncAllAsync(laptop, main);
+        Assert.Single(main.Media.SearchWords("a.jpg"));
+        Assert.Single(main.Media.SearchWords("b.jpg"));
+    }
+
+    [Fact]
+    public async Task A_computer_can_be_in_charge_only_with_every_photo_on_its_disk()
+    {
+        var (main, laptop) = await IndexedComputersAsync();
+        static void KeepOnDevice(string folder) => File.SetAttributes(folder, File.GetAttributes(folder) | (FileAttributes)0x80000); // attrib +p
+
+        Assert.Contains("Always keep on this device", ComputerInCharge.WhyNot(main.Database, [main.Root]));
+        KeepOnDevice(main.Root);
+        Assert.Null(ComputerInCharge.WhyNot(main.Database, [main.Root]));
+
+        Assert.Contains("isn't on this computer", ComputerInCharge.WhyNot(laptop.Database, [laptop.Root]));
+        Directory.CreateDirectory(laptop.Root);
+        KeepOnDevice(laptop.Root);
+        Assert.Contains("2 of the library's photos", ComputerInCharge.WhyNot(laptop.Database, [laptop.Root])); // not on its disk yet
     }
 
     // ---------- Paths and ids ----------

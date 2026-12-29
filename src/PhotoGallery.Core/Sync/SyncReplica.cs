@@ -109,8 +109,8 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
     }
 
     /// <summary>
-    /// The first computer: shares its library as it is now (every row counts as made now, by this computer). The full
-    /// copy others join from comes next (<see cref="WriteCopyAsync"/>).
+    /// The first computer: shares its library as it is now (every row counts as made now, by this computer), and is the
+    /// one in charge (<see cref="ComputerInCharge"/>). The full copy others join from comes next (<see cref="WriteCopyAsync"/>).
     /// </summary>
     public void StartSharing(string? name = null)
     {
@@ -119,7 +119,8 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
         {
             var me = EnableIn(db, tx, name);
             SetMeta(db, tx, "Base", new Stamp(Now(), me).ToString());
-            db.Execute("DELETE FROM _SyncLog", transaction: tx);
+            ComputerInCharge.Take(db, tx);
+            db.Execute("DELETE FROM _SyncLog", transaction: tx); // all of it is in the full copy
             tx.Commit();
         }
         folder.EnsureReadme();
@@ -525,6 +526,7 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
                     if (exists && !alive)
                     {
                         Touched.Note(table, key, exists: false);
+                        if (table.Name == "Media" && KeyValues(key) is [long id]) RemovedElsewhere.Note(db, tx, id); // its file may linger here
                         replica.DeleteWithDependents(db, tx, _keys, table, key, Touched);
                     }
                     Record(db, tx, new StampUpdate(table.Name, key, Died: incoming));
