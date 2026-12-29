@@ -4,14 +4,31 @@ using System.Text.Json.Nodes;
 namespace PhotoGallery.Core;
 
 /// <summary>
-/// Where the app keeps its database, caches and settings (%LocalAppData%\PhotoGallery). PHOTOGALLERY_DATA names another
-/// folder, so a test can run copies of the app as separate computers (each its own database and settings) on one PC.
+/// Where the app keeps its database, caches and settings (%LocalAppData%\PhotoGallery). <c>--data &lt;folder&gt;</c> on the
+/// command line, or PHOTOGALLERY_DATA, names another folder, so a test copy (or several, as separate computers on one PC)
+/// keeps its own database and settings.
 /// </summary>
 public sealed class AppPaths(string root)
 {
-    public static AppPaths Default { get; } = new(Environment.GetEnvironmentVariable("PHOTOGALLERY_DATA") is { Length: > 0 } data
-        ? Path.GetFullPath(data)
-        : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoGallery"));
+    /// <summary>The other data folder this copy was started with (full path), or null for the usual one.</summary>
+    /// <remarks>Before <see cref="Default"/>, which is made from it.</remarks>
+    public static string? DataOverride { get; } = FromCommandLine() ??
+        (Environment.GetEnvironmentVariable("PHOTOGALLERY_DATA") is { Length: > 0 } data ? Path.GetFullPath(data) : null);
+
+    public static AppPaths Default { get; } = new(DataOverride ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoGallery"));
+
+    /// <summary>The arguments that start a copy of the app with this one's data folder (for a restart).</summary>
+    public static string RestartArguments => DataOverride is { } data ? $"--data \"{data}\"" : "";
+
+    private static string? FromCommandLine()
+    {
+        var args = Environment.GetCommandLineArgs();
+        for (var i = 1; i < args.Length - 1; i++)
+            if (args[i] == "--data" && args[i + 1].Trim() is { Length: > 0 } folder)
+                return Path.GetFullPath(folder);
+        return null;
+    }
 
     public string Root { get; } = root;
     public string Database => Path.Combine(Root, "gallery.db");

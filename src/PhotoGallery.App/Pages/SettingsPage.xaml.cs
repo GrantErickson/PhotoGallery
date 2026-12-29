@@ -182,7 +182,8 @@ public sealed partial class SettingsPage : Page
     private void OnRestart(object sender, RoutedEventArgs e)
     {
         App.Services.SaveSettings();
-        Microsoft.Windows.AppLifecycle.AppInstance.Restart("");
+        // A copy with its own data folder names it, so the new one can't open the usual data instead.
+        Microsoft.Windows.AppLifecycle.AppInstance.Restart(Core.AppPaths.RestartArguments);
     }
 
     // ---------- Sharing the library ----------
