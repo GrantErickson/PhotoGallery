@@ -2,7 +2,8 @@
 rem Builds Photo Gallery (quick when nothing changed) and starts it.
 rem   PhotoGallery.bat          build, then start (the copy being worked on: a Debug build, titled "(dev)")
 rem   PhotoGallery.bat nobuild  start the last build without building
-rem   PhotoGallery.bat install  install or update the everyday copy (Release, Start menu; see tools\Install.ps1)
+rem   PhotoGallery.bat install  install or update the everyday copy for all your computers, in OneDrive\Apps\Photo Gallery
+rem                             (Release, Start menu; see tools\Install.ps1)
 setlocal
 set "ROOT=%~dp0"
 set "PROJECT=%ROOT%src\PhotoGallery.App\PhotoGallery.App.csproj"

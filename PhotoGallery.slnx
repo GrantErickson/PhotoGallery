@@ -3,6 +3,7 @@
     <Project Path="src/PhotoGallery.App/PhotoGallery.App.csproj" />
     <Project Path="src/PhotoGallery.Core/PhotoGallery.Core.csproj" />
     <Project Path="src/PhotoGallery.Embedder/PhotoGallery.Embedder.csproj" />
+    <Project Path="src/PhotoGallery.Launcher/PhotoGallery.Launcher.csproj" />
     <Project Path="src/PhotoGallery.Remote/PhotoGallery.Remote.csproj" />
     <Project Path="src/PhotoGallery.Speakers/PhotoGallery.Speakers.csproj" />
   </Folder>

@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!--
+    "Photo Gallery.exe" in the OneDrive folder the app is installed to (tools/Install.ps1): starts this computer's own
+    copy of the app, first bringing it in step with the one in that folder. .NET Framework 4.8, which every Windows 10
+    and 11 has, so a computer needs nothing installed to start it.
+  -->
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net48</TargetFramework>
+    <AssemblyName>Photo Gallery</AssemblyName>
+    <RootNamespace>PhotoGallery.Launcher</RootNamespace>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- 64-bit where Windows is, so it can see whether the (64-bit) app is open. -->
+    <PlatformTarget>AnyCPU</PlatformTarget>
+    <Prefer32Bit>false</Prefer32Bit>
+    <ApplicationIcon>..\PhotoGallery.App\Assets\PhotoGallery.ico</ApplicationIcon>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <!-- From Directory.Build.props, for the .NET 10 projects; they don't apply to .NET Framework. -->
+    <SupportedOSPlatformVersion />
+    <TargetPlatformMinVersion />
+    <ImplicitUsings>disable</ImplicitUsings>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="Microsoft.CSharp" />
+  </ItemGroup>
+</Project>

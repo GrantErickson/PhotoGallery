@@ -369,10 +369,19 @@ Double-click **`PhotoGallery.bat`** in the repo root. It builds the app (quick w
 the latest after pulling), then starts it. `PhotoGallery.bat nobuild` starts the last build as it is. It won't start
 a second copy of that build, or build while it's running.
 
-### An everyday copy beside the one being worked on
-`PhotoGallery.bat install` builds a Release copy into `%LocalAppData%\Programs\PhotoGallery`, adds **Photo Gallery** to
-the Start menu (right-click it › **Pin to taskbar**, once) and starts it. Run it again to update; close that copy
-first. The copy `PhotoGallery.bat` builds is titled **Photo Gallery (dev)**.
+### An everyday copy, on all your computers
+`PhotoGallery.bat install` builds a Release copy, with .NET included, into your OneDrive at `OneDrive\Apps\Photo
+Gallery`, then starts it. Run it again to update; close Photo Gallery first.
+- **This computer:** it adds **Photo Gallery** to the Start menu. To pin it to the taskbar, right-click it there ›
+  **Pin to taskbar**, once (not the open app's taskbar button, which would skip the updates).
+- **Your other computers:** once OneDrive has the folder, double-click `Photo Gallery.exe` in it, once. That adds
+  Photo Gallery to their Start menu too. They need nothing else installed.
+- **Updates arrive by themselves.** Each start checks the folder first and copies only what changed, a few MB for most
+  updates. An update waits while Photo Gallery is open on that computer, or while OneDrive is still bringing it.
+- **Each computer runs its own copy**, in `%LocalAppData%\Programs\PhotoGallery`, never the one in OneDrive. That way an
+  update arriving there can't swap files under a copy that's open.
+
+The copy `PhotoGallery.bat` builds is titled **Photo Gallery (dev)**.
 
 Both use the same library data, so the dev copy is tested on the whole library, and both can be open at once:
 - The first one opened does the background work: indexing and watching the folders, OneDrive, transcripts, text in
@@ -447,17 +456,18 @@ computers. `--data <folder>` on the command line starts a copy of the app with a
 | `src/PhotoGallery.Embedder` | CLIP on the graphics card (DirectML), a separate process so its ONNX Runtime doesn't clash with the others |
 | `src/PhotoGallery.Speakers` | Who's speaking in video transcripts (sherpa-onnx), a separate process so its ONNX Runtime doesn't meet Windows' own |
 | `src/PhotoGallery.Remote` | Remote access: the HTTPS server (Kestrel) and the web app it serves (`web/`) |
+| `src/PhotoGallery.Launcher` | `Photo Gallery.exe` in `OneDrive\Apps\Photo Gallery`: brings each computer's own copy of the app in step with the one there, then starts it (.NET Framework 4.8, so it needs nothing installed) |
 | `tests/PhotoGallery.Core.Tests` | xUnit v3 tests (`dotnet test --project tests/PhotoGallery.Core.Tests`) |
 | `tools/PhotoGallery.Cli` | Headless indexing, stats, a thumbnail benchmark, a remote access check, and `compress-check` (compresses copies of videos into a folder and runs the same checks, never touching the originals) (`dotnet run --project tools/PhotoGallery.Cli -- stats`) |
 | `tools/remote-testing` | The message channel for testing remote access from another computer |
-| `tools/Install.ps1` | Installs or updates the everyday copy (`PhotoGallery.bat install`) |
+| `tools/Install.ps1` | Installs or updates the everyday copy for all your computers, in OneDrive (`PhotoGallery.bat install`) |
 | `tools/icons` | The app icon's SVGs, and `MakeIcons.cs`, which renders the `.ico` and the web icons from them (`dotnet run tools/icons/MakeIcons.cs`) |
 | `spikes/` | Early experiments (OneDrive Live Photo video) |
 | `docs/plan.md` | Plan, decisions and findings |
 | `docs/store-plan.md` | What it would take to publish in the Microsoft Store |
 | `docs/remote-testing.md` | How to test remote access from another computer |
 | `docs/web-plan.md` | The plan for the family: publish to OneDrive first (built), then Photo Gallery on the web for search (Cloudflare, two logins, backups to OneDrive), maybe an iPhone app |
-| `docs/cloud-plan.md` | The plan for sharing the library between computers through a OneDrive folder: each PC keeps its own copy, kept in step by change files and weekly full copies; one computer indexes (format, timings, phases) |
+| `docs/cloud-plan.md` | The plan for sharing the library between computers through a OneDrive folder: each PC keeps its own copy, kept in step by change files and weekly full copies; one computer is in charge (format, timings, phases) |
 
 ## Credits
 
