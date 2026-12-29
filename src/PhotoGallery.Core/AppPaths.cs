@@ -3,10 +3,32 @@ using System.Text.Json.Nodes;
 
 namespace PhotoGallery.Core;
 
-/// <summary>Where the app keeps its database, caches and settings (%LocalAppData%\PhotoGallery).</summary>
+/// <summary>
+/// Where the app keeps its database, caches and settings (%LocalAppData%\PhotoGallery). <c>--data &lt;folder&gt;</c> on the
+/// command line, or PHOTOGALLERY_DATA, names another folder, so a test copy (or several, as separate computers on one PC)
+/// keeps its own database and settings.
+/// </summary>
 public sealed class AppPaths(string root)
 {
-    public static AppPaths Default { get; } = new(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoGallery"));
+    /// <summary>The other data folder this copy was started with (full path), or null for the usual one.</summary>
+    /// <remarks>Before <see cref="Default"/>, which is made from it.</remarks>
+    public static string? DataOverride { get; } = FromCommandLine() ??
+        (Environment.GetEnvironmentVariable("PHOTOGALLERY_DATA") is { Length: > 0 } data ? Path.GetFullPath(data) : null);
+
+    public static AppPaths Default { get; } = new(DataOverride ??
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoGallery"));
+
+    /// <summary>The arguments that start a copy of the app with this one's data folder (for a restart).</summary>
+    public static string RestartArguments => DataOverride is { } data ? $"--data \"{data}\"" : "";
+
+    private static string? FromCommandLine()
+    {
+        var args = Environment.GetCommandLineArgs();
+        for (var i = 1; i < args.Length - 1; i++)
+            if (args[i] == "--data" && args[i + 1].Trim() is { Length: > 0 } folder)
+                return Path.GetFullPath(folder);
+        return null;
+    }
 
     public string Root { get; } = root;
     public string Database => Path.Combine(Root, "gallery.db");
@@ -18,6 +40,8 @@ public sealed class AppPaths(string root)
     /// <summary>Videos being compressed (one at a time) before they're checked and put in the original's place.</summary>
     public string Compression => Path.Combine(Root, "compress");
     public string Settings => Path.Combine(Root, "settings.json");
+    /// <summary>Face pictures of people (made from their photos when shown).</summary>
+    public string Faces => Path.Combine(Root, "faces");
 
     public void EnsureCreated()
     {
@@ -65,6 +89,8 @@ public sealed class AppSettings
     public bool FindSimilarInBackground { get; set; } = true;
     /// <summary>FFmpeg's folder (or ffmpeg.exe), for compressing videos; null finds it on PATH or where winget put it.</summary>
     public string? FfmpegPath { get; set; }
+    /// <summary>The folder in OneDrive this library is shared through with other computers, if it is (Settings › Share this library).</summary>
+    public string? SharedLibraryFolder { get; set; }
     /// <summary>Remote access (host): other computers on the network may open this library, with the passphrase.</summary>
     public bool RemoteEnabled { get; set; }
     public int RemotePort { get; set; } = 47813;

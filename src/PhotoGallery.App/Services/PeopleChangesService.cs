@@ -37,6 +37,13 @@ public sealed class PeopleChangesService(AppServices services)
     {
         while (true)
         {
+            if (!services.Sharing.InCharge)
+            {
+                // A shared library: names and joins made here reach the computer in charge with the other changes, and it sends them.
+                Problem = null;
+                await _wake.WaitAsync(RetryEvery);
+                continue;
+            }
             var waiting = false;
             try
             {

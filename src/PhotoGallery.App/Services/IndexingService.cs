@@ -178,6 +178,7 @@ public sealed class IndexingService(AppServices services)
     /// </summary>
     public void EstimateLocations()
     {
+        if (!services.Sharing.InCharge) return; // a shared library: the computer in charge works them out for all
         try
         {
             var changed = services.Settings.EstimateLocations ? services.Locations.EstimateAll() : services.Locations.ClearEstimates();

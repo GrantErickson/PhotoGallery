@@ -98,9 +98,9 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
         byId.TryGetValue(guid, out var person);
         id = db.ExecuteScalar<long>(
             """
-            INSERT INTO People (OneDrivePersonId, Name, NameFromOneDrive, Hidden) VALUES (@guid, @name, @fromOneDrive, @hidden)
+            INSERT INTO People (Id, OneDrivePersonId, Name, NameFromOneDrive, Hidden) VALUES (@id, @guid, @name, @fromOneDrive, @hidden)
             ON CONFLICT(OneDrivePersonId) DO UPDATE SET OneDrivePersonId = excluded.OneDrivePersonId RETURNING Id
-            """, new { guid, name = person?.Name, fromOneDrive = person?.Name is not null, hidden = person?.IsHidden == true }, tx);
+            """, new { id = Sync.SyncIds.ForPerson(db, tx, guid), guid, name = person?.Name, fromOneDrive = person?.Name is not null, hidden = person?.IsHidden == true }, tx);
         persons[guid] = id;
         return id;
     }

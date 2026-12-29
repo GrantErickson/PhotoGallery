@@ -22,7 +22,10 @@ public sealed partial class MainWindow : Window
         AppTitleBar.LayoutUpdated += (_, _) => UpdateDragRegions(); // in place of SetTitleBar: see there
         Closed += (_, _) => _closed = true;
         SearchBox.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnSearchBoxPointerPressed), handledEventsToo: true);
-        if (App.IsDevBuild) Title = AppTitleBar.Title = "Photo Gallery (dev)"; // beside the installed one in the taskbar
+        // Beside the installed one in the taskbar; a copy with its own data folder (AppPaths.DataOverride) says which.
+        var data = Core.AppPaths.DataOverride is { } folder ? Path.GetFileName(Path.TrimEndingDirectorySeparator(folder)) : null;
+        if (App.IsDevBuild || data is not null)
+            Title = AppTitleBar.Title = $"Photo Gallery ({string.Join(", ", new[] { App.IsDevBuild ? "dev" : null, data }.OfType<string>())})";
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "PhotoGallery.ico")); // taskbar and Alt+Tab
         ApplyTheme(App.Services.Settings.Theme);
         AppWindow.Resize(new Windows.Graphics.SizeInt32(1500, 950));

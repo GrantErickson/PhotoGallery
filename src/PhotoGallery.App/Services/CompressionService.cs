@@ -99,6 +99,11 @@ public sealed class CompressionService(AppServices services)
         }
         while (true)
         {
+            if (!services.Sharing.InCharge) // a shared library: the computer in charge, which has every video, compresses them
+            {
+                await _wake.WaitAsync(TimeSpan.FromMinutes(1));
+                continue;
+            }
             var next = services.Compressions.NextWaiting();
             _run.Waiting = services.Compressions.CountWaiting();
             if (next is null)

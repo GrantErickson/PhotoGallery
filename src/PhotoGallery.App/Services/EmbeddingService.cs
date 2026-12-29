@@ -305,7 +305,7 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
     /// </summary>
     private async Task<bool> EstimateDatesAsync(SimilarityIndex index)
     {
-        if (!_datesStale) return false;
+        if (!_datesStale || !services.Sharing.InCharge) return false; // a shared library: the computer in charge dates them for all
         _datesStale = false;
         try
         {
@@ -415,6 +415,16 @@ public sealed class EmbeddingService(AppServices services) : IDisposable
             }
         }
         File.Move(partial, path, overwrite: true);
+    }
+
+    /// <summary>Items whose embedding changed elsewhere (a shared library): the index takes what the database has now.</summary>
+    public void Refresh(IReadOnlyCollection<long> ids)
+    {
+        if (_index is not { } index || ids.Count == 0) return;
+        var current = services.Embeddings.LoadCurrent(ids);
+        foreach (var id in ids)
+            if (current.TryGetValue(id, out var vector)) index.Add(id, vector);
+            else index.Remove(id);
     }
 
     /// <summary>Items that left the library (their ids may be given to new files).</summary>

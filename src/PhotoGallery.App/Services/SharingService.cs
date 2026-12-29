@@ -1,0 +1,313 @@
+using Dapper;
+using PhotoGallery.Core;
+using PhotoGallery.Core.Media;
+using PhotoGallery.Core.Sync;
+
+namespace PhotoGallery.App.Services;
+
+/// <summary>
+/// A library shared with other computers through a folder in OneDrive (Settings › Share this library). Writes what
+/// changed here once changes stop coming for a few seconds (or after a minute of them), takes in what the others wrote
+/// (watching the folder, and every minute), packs the thumbnails made here, and on the computer in charge writes a full
+/// copy every week. Only the copy of the app that does the background work syncs; another open on the same data reads
+/// the same database. Events are raised on background threads.
+/// </summary>
+public sealed class SharingService(AppServices services)
+{
+    /// <summary>A full copy is written when the newest is this old (by the computer in charge).</summary>
+    public static readonly TimeSpan CopyEvery = TimeSpan.FromDays(7);
+    private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(5), AtMost = TimeSpan.FromMinutes(1), PackEvery = TimeSpan.FromMinutes(10);
+    private const int PacksAtATime = 5;
+
+    private SyncReplica? _replica;
+    private ThumbPacks? _packs;
+    private FileSystemWatcher? _watcher;
+    private readonly SemaphoreSlim _wake = new(0);
+    private int _started;
+    private bool _inCharge = true;
+    private long _lastSeq;
+    private DateTime _pendingSince, _lastSync, _lastPack, _lastPrune, _lastCopyCheck;
+
+    /// <summary>Something here changed (synced, a problem, who's in charge): Settings shows it again.</summary>
+    public event Action? StateChanged;
+    /// <summary>This computer took charge, or another did.</summary>
+    public event Action? ChargeChanged;
+
+    /// <summary>This library is shared with other computers.</summary>
+    public bool IsShared => _replica is not null;
+    public LibraryFolder? Folder => _replica?.Folder;
+    public SyncReplica? Replica => _replica;
+
+    /// <summary>
+    /// This computer may do the jobs only one computer does: removing photos that are gone, OneDrive's people and tags,
+    /// publishing, place names, compressing videos, estimated dates and locations. Always, for a library that isn't shared.
+    /// </summary>
+    public bool InCharge => _replica is null || _inCharge;
+
+    public DateTimeOffset? LastSynced { get; private set; }
+    /// <summary>What's wrong, in words for Settings; null when all is well.</summary>
+    public string? Problem { get; private set; }
+    /// <summary>This computer was away so long that changes it needed are gone: it has to be rebuilt from the newest copy.</summary>
+    public bool NeedsRebuild { get; private set; }
+    public bool IsCopying { get; private set; }
+
+    /// <summary>At start (before anything shows a thumbnail): opens the shared library, if this one is.</summary>
+    public void Open()
+    {
+        bool shared;
+        using (var db = services.Database.Open()) shared = SyncSchema.IsEnabled(db);
+        if (!shared) return;
+        if (services.Settings.SharedLibraryFolder is not { Length: > 0 } path)
+        {
+            Problem = "This library is shared, but this computer doesn't know the folder it's shared through.";
+            return;
+        }
+        Attach(new LibraryFolder(path));
+    }
+
+    private void Attach(LibraryFolder folder)
+    {
+        _replica = new SyncReplica(services.Database, folder);
+        _packs = new ThumbPacks(services.Database, folder, services.Paths.Thumbnails);
+        services.Thumbnails.Shared = _packs.ReadAsync;
+        _inCharge = ComputerInCharge.IsThisComputer(services.Database);
+    }
+
+    /// <summary>The copy of the app that does the background work: keeps the library in step from now on.</summary>
+    public void Start()
+    {
+        if (_replica is null || !services.OwnsBackgroundWork || Interlocked.Exchange(ref _started, 1) == 1) return;
+        try
+        {
+            Directory.CreateDirectory(_replica.Folder.Computers);
+            _watcher = new FileSystemWatcher(_replica.Folder.Computers) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size };
+            _watcher.Created += (_, e) => Arrived(e.FullPath);
+            _watcher.Renamed += (_, e) => Arrived(e.FullPath);
+            _watcher.EnableRaisingEvents = true;
+        }
+        catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException)
+        {
+            Log.Error("Sharing: can't watch the library folder; looking every minute instead", e);
+        }
+        _ = Task.Run(LoopAsync);
+    }
+
+    private volatile bool _arrived;
+
+    private void Arrived(string path)
+    {
+        if (LibraryFolder.IsPartial(path) || !path.Contains(Path.DirectorySeparatorChar + "changes" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return;
+        _arrived = true;
+        _wake.Release();
+    }
+
+    /// <summary>Syncs now (the user asked, or this computer's changes shouldn't wait).</summary>
+    public void Nudge()
+    {
+        _arrived = true;
+        _wake.Release();
+    }
+
+    private async Task LoopAsync()
+    {
+        _arrived = true; // what the others did while this computer was off
+        while (true)
+        {
+            await _wake.WaitAsync(Quiet);
+            try
+            {
+                if (_arrived || OwnChangesReady() || DateTime.UtcNow - _lastSync >= AtMost)
+                {
+                    _arrived = false;
+                    await SyncOnceAsync();
+                }
+                if (DateTime.UtcNow - _lastPack >= PackEvery)
+                {
+                    // A few packs at a time, so syncing doesn't wait long; while there are more, the next go is the next round.
+                    var packed = await Task.Run(() => _packs!.Write(maxPacks: PacksAtATime));
+                    _lastPack = packed >= PacksAtATime * ThumbPacks.PackSize ? DateTime.MinValue : DateTime.UtcNow;
+                    if (packed > 0) Log.Info($"Sharing: {packed:N0} thumbnails packed for the other computers");
+                }
+                if (_inCharge && !IsCopying && DateTime.UtcNow - _lastCopyCheck >= TimeSpan.FromHours(1))
+                {
+                    _lastCopyCheck = DateTime.UtcNow;
+                    if (SyncReplica.LatestCopyMade(_replica!.Folder) is not { } made || DateTimeOffset.UtcNow - made >= CopyEvery) await WriteCopyAsync();
+                }
+                if (DateTime.UtcNow - _lastPrune >= TimeSpan.FromDays(1))
+                {
+                    _lastPrune = DateTime.UtcNow;
+                    var pruned = _replica!.PruneOwnChanges();
+                    if (_inCharge) SyncReplica.PruneCopies(_replica.Folder);
+                    if (pruned > 0) Log.Info($"Sharing: {pruned:N0} change files a full copy has were let go");
+                }
+            }
+            catch (Exception e) when (e is not OutOfMemoryException) // the loop goes on whatever happened
+            {
+                Log.Error("Sharing: keeping the library in step failed; trying again in a minute", e);
+                SetProblem($"Keeping the library in step failed: {e.Message}");
+                _lastSync = DateTime.UtcNow; // not again at once
+            }
+        }
+    }
+
+    /// <summary>
+    /// This computer's changes are ready to go: none came in the last few seconds (a burst is over), or they've waited a
+    /// minute (a long burst, like indexing, goes out a minute at a time).
+    /// </summary>
+    private bool OwnChangesReady()
+    {
+        long seq;
+        using (var db = services.Database.Open()) seq = db.ExecuteScalar<long?>("SELECT max(Seq) FROM _SyncLog") ?? 0;
+        if (seq == 0)
+        {
+            _lastSeq = 0;
+            return false;
+        }
+        if (_lastSeq == 0) _pendingSince = DateTime.UtcNow;
+        var quiet = seq == _lastSeq;
+        _lastSeq = seq;
+        return quiet || DateTime.UtcNow - _pendingSince >= AtMost;
+    }
+
+    private async Task SyncOnceAsync()
+    {
+        var result = await _replica!.SyncAsync();
+        _lastSync = DateTime.UtcNow;
+        _lastSeq = 0;
+        LastSynced = DateTimeOffset.Now;
+        if (result.Written + result.Read > 0)
+            Log.Info($"Sharing: {result.Written:N0} changes written, {result.Read:N0} taken in from {result.FilesRead:N0} files");
+
+        if (result.Removed.Count > 0) services.ForgetRemoved(result.Removed);
+        services.Thumbnails.Invalidate(result.Thumbnails);
+        services.Similar.Refresh(result.Embeddings);
+        if (result.Changed)
+        {
+            services.Indexing.RaiseLibraryChanged();
+            // Arrived from others: what this computer does for the photos on its disk may have more to do.
+            services.Similar.Nudge();
+            services.PhotoText.Nudge();
+            services.Sharpness.Nudge();
+            services.Transcription.Nudge();
+        }
+        if (result.Tables.Contains("SyncState")) CheckCharge();
+
+        NeedsRebuild = result.Behind.Count > 0;
+        SetProblem(NeedsRebuild
+            ? "This computer was away so long that changes it needs were let go. Rebuild it from the newest full copy (below) to catch up."
+            : result.NewerFormat.Count > 0
+                ? $"{Names(result.NewerFormat)} {(result.NewerFormat.Count == 1 ? "uses" : "use")} a newer version of Photo Gallery. Update this one to take in their changes."
+                : result.Skipped > 0 ? $"{result.Skipped:N0} changes couldn't be taken in here (see the log)." : null);
+    }
+
+    private void SetProblem(string? problem)
+    {
+        Problem = problem;
+        StateChanged?.Invoke();
+    }
+
+    private string Names(IEnumerable<string> computers) =>
+        string.Join(", ", computers.Select(id => _replica!.Folder.ReadComputer(id)?.Name ?? id));
+
+    private void CheckCharge()
+    {
+        var now = ComputerInCharge.IsThisComputer(services.Database);
+        if (now == _inCharge) return;
+        _inCharge = now;
+        if (now) _lastCopyCheck = DateTime.MinValue; // is a full copy due?
+        Log.Info(now ? "Sharing: this computer is in charge now" : "Sharing: another computer is in charge now");
+        ChargeChanged?.Invoke();
+        StateChanged?.Invoke();
+    }
+
+    private async Task WriteCopyAsync()
+    {
+        IsCopying = true;
+        StateChanged?.Invoke();
+        try
+        {
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var path = await _replica!.WriteCopyAsync(services.Settings.LibraryRoots);
+            SyncReplica.PruneCopies(_replica.Folder);
+            Log.Info($"Sharing: full copy {Path.GetFileName(path)} written in {clock.Elapsed.TotalSeconds:N0} s");
+        }
+        finally
+        {
+            IsCopying = false;
+            StateChanged?.Invoke();
+        }
+    }
+
+    // ---------- Settings ----------
+
+    /// <summary>The computers sharing the library, as each last said in its folder.</summary>
+    public List<ComputerInfo> Computers()
+    {
+        if (_replica is null) return [];
+        return [.. _replica.Folder.ComputerIds().Select(_replica.Folder.ReadComputer).OfType<ComputerInfo>().OrderBy(c => c.Name, StringComparer.CurrentCultureIgnoreCase)];
+    }
+
+    public string? InChargeId()
+    {
+        using var db = services.Database.Open();
+        return ComputerInCharge.Id(db, null);
+    }
+
+    /// <summary>Where a new shared library goes unless the user picks another: a folder in OneDrive.</summary>
+    public string SuggestedFolder() =>
+        Path.Combine(services.Settings.OneDriveRoot is { Length: > 0 } oneDrive ? oneDrive : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Photo Gallery library");
+
+    /// <summary>
+    /// The first computer: shares this library through <paramref name="path"/> (a folder in OneDrive, empty or new), writes
+    /// the full copy the others join from, and is the one in charge.
+    /// </summary>
+    public async Task StartSharingAsync(string path, IProgress<string>? progress = null)
+    {
+        if (_replica is not null) throw new InvalidOperationException("This library is already shared.");
+        Directory.CreateDirectory(path);
+        if (Directory.Exists(Path.Combine(path, "computers")) || Directory.Exists(Path.Combine(path, "copies")))
+            throw new InvalidOperationException("A library is already shared in that folder. To use it here, join it instead.");
+        CloudFiles.Pin(path);
+        var folder = new LibraryFolder(path);
+        progress?.Report("Getting the library ready to share…");
+        using (await services.Indexing.HoldAsync(CancellationToken.None)) // nothing changes the library halfway
+        {
+            await Task.Run(() => new SyncReplica(services.Database, folder).StartSharing());
+            services.Settings.SharedLibraryFolder = path;
+            services.SaveSettings();
+            Attach(folder);
+            progress?.Report("Writing the full copy the other computers start from…");
+            await WriteCopyAsync();
+        }
+        Log.Info($"Sharing: this library is shared through {path} now");
+        Start();
+        StateChanged?.Invoke();
+    }
+
+    /// <summary>
+    /// Another computer: makes this computer's copy of the library shared in <paramref name="path"/>, which replaces this
+    /// one's when the app starts again. A computer being rebuilt keeps its id (<paramref name="rebuild"/>).
+    /// </summary>
+    public async Task JoinAsync(string path, bool rebuild = false, IProgress<string>? progress = null)
+    {
+        var folder = new LibraryFolder(path);
+        if (SyncReplica.LatestCopy(folder) is null)
+            throw new InvalidOperationException("That folder has no shared library in it yet. If another computer is sharing to it, wait until OneDrive brings the files here.");
+        CloudFiles.Pin(path);
+        progress?.Report("Reading the library (a couple of minutes for a big one)…");
+        var computer = rebuild ? _replica?.Id : null;
+        await Task.Run(() => JoinedLibrary.PrepareAsync(services.Paths, folder, services.Database.Paths, computer: computer));
+        Log.Info($"Sharing: joined the library shared in {path}; it's used from the next start");
+    }
+
+    /// <summary>Why this computer can't be the one in charge, or null if it can.</summary>
+    public string? WhyNotInCharge() => ComputerInCharge.WhyNot(services.Database, services.Settings.LibraryRoots);
+
+    /// <summary>Makes this computer the one in charge (the others hear of it at their next sync).</summary>
+    public void TakeCharge()
+    {
+        ComputerInCharge.Take(services.Database);
+        CheckCharge();
+        Nudge();
+    }
+}

@@ -52,6 +52,23 @@
             </StackPanel>
 
             <StackPanel Spacing="8">
+                <TextBlock Text="Share this library with your other computers" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                           Text="Each computer keeps its own copy of the library, kept in step through a folder in your OneDrive: ratings, tags, albums, people, edits, search data and thumbnails made on any of them reach the others. The photos and videos stay where they are in OneDrive; a computer that doesn't keep them all on its disk downloads one when you open it. One computer, which keeps every photo on its disk, is in charge: it removes photos that are gone, works with OneDrive's people, tags and publishing, looks up place names, compresses videos and writes a full copy of the library every week. Nothing goes anywhere but your OneDrive." />
+                <TextBlock x:Name="SharingStatusText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                <TextBlock x:Name="SharingComputersText" TextWrapping="Wrap" IsTextSelectionEnabled="True" Visibility="Collapsed"
+                           Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button x:Name="ShareStartButton" Content="Share this library…" Click="OnShareStart" />
+                    <Button x:Name="ShareJoinButton" Content="Join a shared library…" Click="OnShareJoin" />
+                    <Button x:Name="ShareRestartButton" Content="Restart now" Click="OnRestart" Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed" />
+                    <Button x:Name="ShareSyncButton" Content="Sync now" Click="OnShareSync" Visibility="Collapsed" />
+                    <Button x:Name="ShareTakeChargeButton" Content="Put this computer in charge" Click="OnShareTakeCharge" Visibility="Collapsed" />
+                    <Button x:Name="ShareRebuildButton" Content="Rebuild from the full copy" Click="OnShareRebuild" Visibility="Collapsed" />
+                </StackPanel>
+            </StackPanel>
+
+            <StackPanel Spacing="8">
                 <TextBlock Text="OneDrive" Style="{StaticResource SubtitleTextBlockStyle}" />
                 <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            Text="Sign in with the personal Microsoft account that owns your OneDrive to play iPhone Live Photos whose video is only stored in the cloud, and to open items on OneDrive.com. Read-only access." />

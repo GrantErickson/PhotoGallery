@@ -97,9 +97,9 @@ public sealed class OneDriveMetadataSync(OneDriveClient client, GalleryDatabase 
         foreach (var tag in tagsByMedia.Values.SelectMany(t => t).DistinctBy(t => t.Name, StringComparer.OrdinalIgnoreCase))
             tagIds[tag.Name] = db.ExecuteScalar<long>(
                 """
-                INSERT INTO Tags (Name, Source, TagType) VALUES (@Name, @OneDriveSource, @Type)
+                INSERT INTO Tags (Id, Name, Source, TagType) VALUES (@id, @Name, @OneDriveSource, @Type)
                 ON CONFLICT(Name, Source) DO UPDATE SET TagType = excluded.TagType RETURNING Id
-                """, new { tag.Name, OneDriveSource, Type = (int)tag.Type }, tx);
+                """, new { id = Sync.SyncIds.ForTag(db, tx, tag.Name, OneDriveSource), tag.Name, OneDriveSource, Type = (int)tag.Type }, tx);
         foreach (var (mediaId, tags) in tagsByMedia)
             foreach (var tag in tags)
                 db.Execute("INSERT OR IGNORE INTO MediaTags (MediaId, TagId) VALUES (@mediaId, @tagId)", new { mediaId, tagId = tagIds[tag.Name] }, tx);
@@ -118,8 +118,8 @@ public sealed class OneDriveMetadataSync(OneDriveClient client, GalleryDatabase 
         var personIds = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         foreach (var guid in peopleByMedia.Values.SelectMany(p => p).Distinct(StringComparer.OrdinalIgnoreCase))
             personIds[guid] = aliases.TryGetValue(guid, out var alias) ? alias : db.ExecuteScalar<long>(
-                "INSERT INTO People (OneDrivePersonId) VALUES (@guid) ON CONFLICT(OneDrivePersonId) DO UPDATE SET OneDrivePersonId = excluded.OneDrivePersonId RETURNING Id",
-                new { guid }, tx);
+                "INSERT INTO People (Id, OneDrivePersonId) VALUES (@id, @guid) ON CONFLICT(OneDrivePersonId) DO UPDATE SET OneDrivePersonId = excluded.OneDrivePersonId RETURNING Id",
+                new { id = Sync.SyncIds.ForPerson(db, tx, guid), guid }, tx);
         foreach (var (mediaId, people) in peopleByMedia)
             foreach (var guid in people)
                 db.Execute("INSERT OR IGNORE INTO MediaFaces (MediaId, PersonId) VALUES (@mediaId, @personId)", new { mediaId, personId = personIds[guid] }, tx);

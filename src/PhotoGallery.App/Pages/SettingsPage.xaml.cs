@@ -20,6 +20,10 @@ public sealed partial class SettingsPage : Page
         App.Services.PlacesOnline.StateChanged += OnTranscriptionChanged;
         App.Services.Compression.StateChanged += OnTranscriptionChanged;
         App.Services.Remote.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshRemote);
+        App.Services.Sharing.StateChanged += () => DispatcherQueue.TryEnqueue(() =>
+        {
+            if (IsLoaded) RefreshSharing();
+        });
         App.Services.PeopleChanges.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshPeopleChanges);
         App.Services.Publishing.StateChanged += () => DispatcherQueue.TryEnqueue(async () =>
         {
@@ -32,6 +36,7 @@ public sealed partial class SettingsPage : Page
         OtherCopyBar.IsOpen = !App.Services.OwnsBackgroundWork;
         RefreshRoots();
         RefreshAccount();
+        RefreshSharing();
         _loadingSwitch = true;
         TranscribeSwitch.IsOn = App.Services.Settings.TranscribeInBackground;
         PhotoTextSwitch.IsOn = App.Services.Settings.ReadPhotoTextInBackground;
@@ -177,7 +182,148 @@ public sealed partial class SettingsPage : Page
     private void OnRestart(object sender, RoutedEventArgs e)
     {
         App.Services.SaveSettings();
-        Microsoft.Windows.AppLifecycle.AppInstance.Restart("");
+        // A copy with its own data folder names it, so the new one can't open the usual data instead.
+        Microsoft.Windows.AppLifecycle.AppInstance.Restart(Core.AppPaths.RestartArguments);
+    }
+
+    // ---------- Sharing the library ----------
+
+    private bool _sharingBusy;
+
+    private void RefreshSharing()
+    {
+        var services = App.Services;
+        var sharing = services.Sharing;
+        var pending = Core.Sync.JoinedLibrary.IsPending(services.Paths);
+        var shared = sharing.IsShared;
+        ShareStartButton.Visibility = Show(!shared && !pending);
+        ShareJoinButton.Visibility = Show(!shared && !pending);
+        ShareRestartButton.Visibility = Show(pending);
+        ShareSyncButton.Visibility = Show(shared && !pending);
+        ShareTakeChargeButton.Visibility = Show(shared && !pending && !sharing.InCharge);
+        ShareRebuildButton.Visibility = Show(shared && !pending && sharing.NeedsRebuild);
+        foreach (var button in new[] { ShareStartButton, ShareJoinButton, ShareSyncButton, ShareTakeChargeButton, ShareRebuildButton })
+            button.IsEnabled = !_sharingBusy && services.OwnsBackgroundWork;
+        if (_sharingBusy) return; // the work in progress says what it's doing
+
+        if (pending)
+        {
+            SharingStatusText.Text = "The shared library is ready on this computer. Restart Photo Gallery to start using it.";
+            SharingComputersText.Visibility = Visibility.Collapsed;
+            return;
+        }
+        if (!shared)
+        {
+            SharingStatusText.Text = sharing.Problem ?? "This library is on this computer only.";
+            SharingComputersText.Visibility = Visibility.Collapsed;
+            return;
+        }
+
+        var me = sharing.Replica!.Id;
+        var inCharge = sharing.InChargeId();
+        var computers = sharing.Computers();
+        var lines = new List<string>
+        {
+            $"Shared through {sharing.Folder!.Root}. " + (sharing.InCharge ? "This computer is in charge." : $"{computers.FirstOrDefault(c => c.Id == inCharge)?.Name ?? "Another computer"} is in charge."),
+        };
+        if (sharing.LastSynced is { } synced) lines.Add($"Last in step with the others at {synced:t}.");
+        if (sharing.IsCopying) lines.Add("Writing this week's full copy of the library…");
+        else if (Core.Sync.SyncReplica.LatestCopyMade(sharing.Folder) is { } made) lines.Add($"Newest full copy: {made.ToLocalTime():g}.");
+        if (sharing.Problem is { } problem) lines.Add(problem);
+        SharingStatusText.Text = string.Join(" ", lines);
+        SharingComputersText.Text = string.Join("\n", computers.Select(c =>
+            $"{c.Name}{(c.Id == me ? " (this computer)" : "")}{(c.Id == inCharge ? " · in charge" : "")} · last heard from {c.Written.ToLocalTime():g}" +
+            (c.App is { } version ? $" · version {version}" : "")));
+        SharingComputersText.Visibility = Show(computers.Count > 0);
+    }
+
+    private static Visibility Show(bool visible) => visible ? Visibility.Visible : Visibility.Collapsed;
+
+    /// <summary>Runs one of the sharing steps, saying what it's doing and what went wrong.</summary>
+    private async Task SharingStepAsync(Func<IProgress<string>, Task> step)
+    {
+        _sharingBusy = true;
+        RefreshSharing();
+        var progress = new Progress<string>(text => SharingStatusText.Text = text);
+        try
+        {
+            await step(progress);
+            _sharingBusy = false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
+                                       or System.Text.Json.JsonException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            Core.Log.Error("Sharing the library failed", ex);
+            _sharingBusy = false;
+            RefreshSharing();
+            SharingStatusText.Text = $"That didn't work: {ex.Message}";
+            return;
+        }
+        RefreshSharing();
+    }
+
+    /// <summary>A folder for the shared library, asked for with the suggested one filled in; null if cancelled.</summary>
+    private async Task<string?> AskForSharedFolderAsync(string title, string primary)
+    {
+        var sharing = App.Services.Sharing;
+        var path = await Dialogs.PromptAsync(XamlRoot, title, "A folder in your OneDrive", sharing.SuggestedFolder(), primary);
+        if (string.IsNullOrWhiteSpace(path)) return null;
+        path = Path.GetFullPath(path.Trim().Trim('"'));
+        var oneDrive = App.Services.Settings.OneDriveRoot;
+        if (oneDrive is not { Length: > 0 } || !path.StartsWith(Path.TrimEndingDirectorySeparator(oneDrive) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+        {
+            if (!await Dialogs.ConfirmAsync(XamlRoot, "Not in OneDrive",
+                    $"{path} isn't in your OneDrive folder{(oneDrive is { Length: > 0 } ? $" ({oneDrive})" : "")}, so your other computers won't see it. Use it anyway?", "Use it"))
+                return null;
+        }
+        return path;
+    }
+
+    private async void OnShareStart(object sender, RoutedEventArgs e)
+    {
+        if (await AskForSharedFolderAsync("Share this library", "Share") is not { } path) return;
+        await SharingStepAsync(progress => App.Services.Sharing.StartSharingAsync(path, progress));
+    }
+
+    private async void OnShareJoin(object sender, RoutedEventArgs e)
+    {
+        if (await AskForSharedFolderAsync("Join a shared library", "Next") is not { } path) return;
+        if (!await Dialogs.ConfirmAsync(XamlRoot, "Join the shared library?",
+                "This computer's library is replaced by the shared one, with the photos, ratings, tags, albums and people from your other computers. " +
+                "What was changed only on this computer isn't carried over (its database is kept, renamed, beside the new one). " +
+                "Photo Gallery restarts to start using it.", "Join"))
+            return;
+        await SharingStepAsync(progress => App.Services.Sharing.JoinAsync(path, progress: progress));
+    }
+
+    private async void OnShareRebuild(object sender, RoutedEventArgs e)
+    {
+        if (App.Services.Sharing.Folder is not { } folder) return;
+        if (!await Dialogs.ConfirmAsync(XamlRoot, "Rebuild this computer's library?",
+                "This computer's copy is made again from the newest full copy and the changes since. Changes made here that hadn't reached the others yet are lost. Photo Gallery restarts to use it.", "Rebuild"))
+            return;
+        await SharingStepAsync(progress => App.Services.Sharing.JoinAsync(folder.Root, rebuild: true, progress));
+    }
+
+    private void OnShareSync(object sender, RoutedEventArgs e)
+    {
+        App.Services.Sharing.Nudge();
+        SharingStatusText.Text = "Getting in step with the other computers…";
+    }
+
+    private async void OnShareTakeCharge(object sender, RoutedEventArgs e)
+    {
+        var sharing = App.Services.Sharing;
+        if (await Task.Run(sharing.WhyNotInCharge) is { } reason)
+        {
+            await Dialogs.InfoAsync(XamlRoot, "This computer can't be in charge yet", reason + " The computer in charge has to keep every photo and video on its disk.");
+            return;
+        }
+        if (!await Dialogs.ConfirmAsync(XamlRoot, "Put this computer in charge?",
+                "It takes over removing photos that are gone, OneDrive's people and tags, publishing, place names, compressing videos and the weekly full copy. The computer in charge now stops doing them once it hears of it.", "Put in charge"))
+            return;
+        await Task.Run(sharing.TakeCharge);
+        RefreshSharing();
     }
 
     // ---------- Remote access ----------
@@ -429,7 +575,15 @@ public sealed partial class SettingsPage : Page
     private async void OnRemoveRoot(object sender, RoutedEventArgs e)
     {
         if (((FrameworkElement)sender).Tag is not string root) return;
-        if (!await Dialogs.ConfirmAsync(XamlRoot, "Remove folder?", $"{root}\n\nIts photos will be removed from the gallery (ratings, tags and album entries for them are lost). Files on disk are not touched.", "Remove"))
+        var sharing = App.Services.Sharing;
+        if (!sharing.InCharge)
+        {
+            await Dialogs.InfoAsync(XamlRoot, "Remove folder",
+                "This library is shared with your other computers, and removing a folder removes its photos on all of them. Only the computer in charge can do that.");
+            return;
+        }
+        var everywhere = sharing.IsShared ? " on every computer sharing this library" : "";
+        if (!await Dialogs.ConfirmAsync(XamlRoot, "Remove folder?", $"{root}\n\nIts photos will be removed from the gallery{everywhere} (ratings, tags and album entries for them are lost). Files on disk are not touched.", "Remove"))
             return;
         App.Services.Settings.LibraryRoots.Remove(root);
         await Task.Run(() => App.Services.Media.RemoveRoot(root));

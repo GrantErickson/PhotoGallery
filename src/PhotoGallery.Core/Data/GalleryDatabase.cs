@@ -27,6 +27,12 @@ public sealed class GalleryDatabase
 
     public string Path { get; }
 
+    /// <summary>
+    /// How this computer's folders are known to the other computers sharing the library (its OneDrive folder as
+    /// <c>{OneDrive}</c>): paths are shared in that form, and ids made from paths use it.
+    /// </summary>
+    public Sync.SyncPaths Paths { get; set; } = Sync.SyncPaths.ForThisComputer();
+
     /// <summary>Closes this database's pooled connections (e.g. so its file can be deleted); other databases are left alone.</summary>
     public void CloseConnections()
     {
@@ -54,6 +60,15 @@ public sealed class GalleryDatabase
             using var tx = db.BeginTransaction();
             db.Execute(Migrations[i], transaction: tx);
             db.Execute($"PRAGMA user_version = {i + 1};", transaction: tx);
+            tx.Commit();
+        }
+
+        // A copy of a shared library (Sync): its change triggers list each table's columns, so they're made again for
+        // the columns there are now.
+        if (Sync.SyncSchema.IsEnabled(db))
+        {
+            using var tx = db.BeginTransaction();
+            Sync.SyncSchema.InstallTriggers(db, tx);
             tx.Commit();
         }
     }
@@ -438,6 +453,20 @@ public sealed class GalleryDatabase
         // neighbour). Never written to files.
         """
         ALTER TABLE Media ADD COLUMN DateFromId INTEGER REFERENCES Media(Id) ON DELETE SET NULL;
+        """,
+        // v28: where a shared library's thumbnails are (Sync.ThumbPacks): which computer's pack holds each photo's, where
+        // in it, and the file and edit it shows (Edits.Modified, 0 for none), so an out-of-date one is made again.
+        """
+        CREATE TABLE ThumbPacks (
+            MediaId      INTEGER PRIMARY KEY REFERENCES Media(Id) ON DELETE CASCADE,
+            Computer     TEXT NOT NULL,
+            Pack         INTEGER NOT NULL,
+            Offset       INTEGER NOT NULL,
+            Length       INTEGER NOT NULL,
+            FileSize     INTEGER NOT NULL,
+            FileModified INTEGER NOT NULL,
+            Edited       INTEGER NOT NULL
+        );
         """,
     ];
 

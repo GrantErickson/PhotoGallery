@@ -41,10 +41,23 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
     /// <summary>Raised (from the writer thread) with the ids of files whose content changed, so caches can drop them.</summary>
     public event Action<IReadOnlyList<long>>? ItemsChanged;
 
+    /// <summary>
+    /// Indexes the files under <paramref name="roots"/>. In a shared library every computer adds what's new and reads the
+    /// files on its own disk; one only in OneDrive here is known by its name until a computer that has it reads it (and
+    /// is otherwise left alone), and only the computer in charge removes photos whose files are gone: another may simply
+    /// not have some folders.
+    /// </summary>
     public async Task<IndexResult> RunAsync(IReadOnlyList<string> roots, IProgress<IndexProgress>? progress = null, CancellationToken ct = default)
     {
         var clock = Stopwatch.StartNew();
+        bool shared, inCharge;
+        using (var db = database.Open())
+        {
+            shared = Sync.SyncSchema.IsEnabled(db);
+            inCharge = Sync.ComputerInCharge.IsThisComputer(db);
+        }
         var existing = media.GetIndexState();
+        var removedElsewhere = shared ? Sync.RemovedElsewhere.Recent(database) : [];
         // Only older: a copy of the app from before a bump (one installed, another being worked on) leaves it be.
         var rereadAll = !(int.TryParse(media.GetSyncValue(MetadataVersionKey), System.Globalization.CultureInfo.InvariantCulture, out var stored)
                           && stored >= MetadataVersion);
@@ -52,6 +65,7 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
                               && stored >= UndatedVersion);
         var seen = new HashSet<long>();
         var work = new List<(string Path, string Root, FoundFile File, bool IsNew, bool FileChanged)>();
+        var nowOnline = new List<long>(); // were on the disk, and only in OneDrive now (space freed up)
         var found = 0;
 
         var reportClock = Stopwatch.StartNew();
@@ -79,6 +93,9 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
                 if (existing.TryGetValue(file.Path, out var known))
                 {
                     seen.Add(known.Id);
+                    if (file.OnlineOnly && !known.OnlineOnly) nowOnline.Add(known.Id);
+                    // Shared: a computer that has the file reads it; what its name says here would only be weaker.
+                    if (shared && file.OnlineOnly) continue;
                     var fileChanged = known.FileSize != file.Size || known.FileModified != file.Modified;
                     // A placeholder that has since been downloaded gets its real metadata read now.
                     var nowLocal = known.OnlineOnly && !file.OnlineOnly;
@@ -88,6 +105,8 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
                 }
                 else
                 {
+                    // Removed on another computer just now, and OneDrive hasn't removed it here yet: not back.
+                    if (Sync.RemovedElsewhere.IsLeftOver(removedElsewhere, file.Path, file.Modified)) continue;
                     work.Add((file.Path, root, file, true, true));
                 }
                 Report(IndexPhase.Scanning, 0, 0, file.Path);
@@ -95,11 +114,10 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
         }
         Report(IndexPhase.Scanning, 0, 0, null, force: true);
 
-        // Only remove files that lived under a root we actually scanned.
-        var missing = existing
-            .Where(e => !seen.Contains(e.Value.Id) && scannedRoots.Any(r => IsUnder(e.Key, r)))
-            .Select(e => e.Value.Id)
-            .ToList();
+        // Only remove files that lived under a root we actually scanned; in a shared library, only on the computer in
+        // charge, and one it never had on its disk only once it has been missing a while (it may be on its way).
+        var gone = existing.Where(e => !seen.Contains(e.Value.Id) && scannedRoots.Any(r => IsUnder(e.Key, r))).Select(e => e.Value).ToList();
+        var missing = !inCharge ? [] : shared ? Sync.MissingFiles.ToRemove(database, gone) : gone.Select(g => g.Id).ToList();
 
         var channel = Channel.CreateBounded<(MediaItem Item, string Root, bool IsNew, bool FileChanged)>(new BoundedChannelOptions(BatchSize * 4)
         {
@@ -124,8 +142,13 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
                     foreach (var (item, root, _, _) in batch)
                     {
                         var folder = Path.GetDirectoryName(item.Path)!;
-                        item.FolderId = media.EnsureFolder(db, tx, folders, folder, root);
-                        media.Upsert(db, tx, item, folder);
+                        void Write()
+                        {
+                            item.FolderId = media.EnsureFolder(db, tx, folders, folder, root);
+                            media.Upsert(db, tx, item, folder);
+                        }
+                        // Known by its name alone (only in OneDrive here): whatever a computer reads from the file wins.
+                        if (shared && item.OnlineOnly) Sync.SyncSchema.Weakly(db, tx, Write); else Write();
                     }
                     tx.Commit();
                 }
@@ -156,6 +179,7 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
         }
 
         Report(IndexPhase.Finishing, processed, missing.Count, null, force: true);
+        media.MarkOnlineOnly(nowOnline);
         if (missing.Count > 0)
         {
             using var db = database.Open();

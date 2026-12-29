@@ -42,19 +42,20 @@ public sealed class CollectionRepository(GalleryDatabase database)
 
     /// <summary>
     /// Makes an album. Its id is never one an album deleted here still has in OneDrive's publishing (SQLite would hand
-    /// out the highest id again), or the new album would take over that one in OneDrive, with whoever it's shared with.
+    /// out the highest id again), or the new album would take over that one in OneDrive, with whoever it's shared with;
+    /// nor one another computer sharing the library could make (<see cref="Sync.SyncIds.New"/>).
     /// </summary>
     public long CreateAlbum(string name)
     {
         using var db = database.Open();
-        return db.ExecuteScalar<long>(InsertAlbum, new { name = name.Trim() });
+        return db.ExecuteScalar<long>(InsertAlbum, new { id = Sync.SyncIds.New(), name = name.Trim() });
     }
 
     /// <summary>Makes an album named @name and returns its id (see <see cref="CreateAlbum"/> for why the id is chosen so).</summary>
     internal const string InsertAlbum =
         """
         INSERT INTO Albums (Id, Name, Created) VALUES (
-            (SELECT coalesce(max(Id), 0) + 1 FROM (SELECT Id FROM Albums UNION ALL SELECT AlbumId FROM PublishedAlbums UNION ALL SELECT AlbumId FROM AlbumsToPublish)),
+            max(@id, (SELECT coalesce(max(Id), 0) + 1 FROM (SELECT Id FROM Albums UNION ALL SELECT AlbumId FROM PublishedAlbums UNION ALL SELECT AlbumId FROM AlbumsToPublish))),
             @name, unixepoch())
         RETURNING Id
         """;
@@ -176,8 +177,8 @@ public sealed class CollectionRepository(GalleryDatabase database)
         using var db = database.Open();
         using var tx = db.BeginTransaction();
         var tagId = db.ExecuteScalar<long>(
-            "INSERT INTO Tags (Name, Source, TagType) VALUES (@name, 0, 0) ON CONFLICT(Name, Source) DO UPDATE SET Name = Name RETURNING Id",
-            new { name }, tx);
+            "INSERT INTO Tags (Id, Name, Source, TagType) VALUES (@id, @name, 0, 0) ON CONFLICT(Name, Source) DO UPDATE SET Name = Name RETURNING Id",
+            new { id = Sync.SyncIds.ForTag(db, tx, name, 0), name }, tx);
         var ids = mediaIds.ToList();
         foreach (var mediaId in ids)
             db.Execute("INSERT OR IGNORE INTO MediaTags (MediaId, TagId) VALUES (@mediaId, @tagId)", new { mediaId, tagId }, tx);

@@ -241,8 +241,9 @@ public sealed class PeopleRepository(GalleryDatabase database)
         if (kind == PeopleChangeKind.Rename)
             db.Execute("DELETE FROM PeopleChanges WHERE Kind = @kind AND OneDrivePersonId = @guid AND Failed = 0", new { kind, guid }, tx);
         db.Execute(
-            "INSERT INTO PeopleChanges (Kind, OneDrivePersonId, IntoPersonId, Name, Created) VALUES (@kind, @guid, @into, @name, @created)",
-            new { kind, guid, into, name, created = DateTimeOffset.UtcNow.ToUnixTimeSeconds() }, tx);
+            // Ids from SyncIds still go up in the order changes are made (they're sent in id order), on any computer.
+            "INSERT INTO PeopleChanges (Id, Kind, OneDrivePersonId, IntoPersonId, Name, Created) VALUES (@id, @kind, @guid, @into, @name, @created)",
+            new { id = Sync.SyncIds.New(), kind, guid, into, name, created = DateTimeOffset.UtcNow.ToUnixTimeSeconds() }, tx);
         return true;
     }
 
