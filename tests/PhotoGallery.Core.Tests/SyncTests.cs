@@ -913,6 +913,28 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public void The_copy_kept_from_before_sharing_opens_as_the_library_it_was()
+    {
+        var main = NewComputer(@"Q:\OneDrive");
+        Add(main, @"2024\a.jpg");
+        var copy = Path.Combine(_temp, "gallery.before-sharing.db");
+        main.Database.SaveCopy(copy);
+        main.Replica.StartSharing("Main");
+        Add(main, @"2024\b.jpg");
+
+        var before = new GalleryDatabase(copy);
+        try
+        {
+            before.Migrate();
+            using var db = before.Open();
+            Assert.False(SyncSchema.IsEnabled(db));
+            Assert.Equal(1, db.ExecuteScalar<long>("SELECT count(*) FROM Media"));
+        }
+        finally { before.CloseConnections(); }
+        Assert.Equal(2, Scalar(main, "SELECT count(*) FROM Media"));
+    }
+
+    [Fact]
     public async Task A_library_joined_in_the_app_takes_the_old_ones_place_at_the_next_start()
     {
         var main = NewComputer(@"Q:\OneDrive");

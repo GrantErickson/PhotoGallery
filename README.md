@@ -296,6 +296,40 @@ works out live in its own database.
   in its Settings; after that it only accepts that certificate. Browsers warn once that the connection isn't private,
   because nothing vouches for a certificate the PC made itself.
 
+### Sharing the library between your computers
+- **One library on several computers**, such as the main PC, a laptop and the kitchen PC. Each keeps its own copy,
+  kept in step through a folder in your OneDrive:
+  - ratings, tags, albums, people, places, edits kept in the gallery and search data all reach the other computers;
+  - a change goes out a few seconds after you stop, then takes as long as OneDrive does to deliver a small file.
+- **Each computer works on its own**, also when it's offline or the others are off, and catches up when OneDrive brings
+  their changes.
+- **The photos stay in OneDrive, where they are.** A computer shows thumbnails the others made, so it doesn't need
+  every photo downloaded. A photo downloads when you open it full size.
+- **Settings › Share this library…**, on the computer that has all your photos:
+  - it first keeps a copy of the database as it was (`gallery.before-sharing-….db`, in the app's data folder);
+  - it then writes a full copy of the library into the folder, about 280 MB for 250,000 photos;
+  - in the background, it adds the thumbnails, about 6 GB;
+  - OneDrive uploads it all, which takes a while on a home connection (6 GB is about 40 minutes at 20 Mbps up).
+- **Settings › Join a shared library…**, on each other computer, once OneDrive has brought the folder there:
+  - that computer's own library is replaced by the shared one (its database is kept, renamed);
+  - it restarts;
+  - joining takes about 2 minutes for a big library.
+- **One computer is in charge** of the jobs only one should do:
+  - removing photos that are gone;
+  - OneDrive's people and tags, and publishing;
+  - place names, compressing videos, and estimating dates and locations.
+
+  It has to have every photo downloaded ("Always keep on this device"). Any computer adds new photos and works on the
+  ones it has. *Put this computer in charge*, in Settings, hands the job over.
+- **Built so OneDrive can't mix it up:**
+  - each file in the folder has one writer and is never edited, so OneDrive never has two versions to choose between;
+  - the computer in charge writes a full copy every week, and the last four are kept, with a month of changes;
+  - *Rebuild from the full copy*, in Settings, is for a computer that was away too long.
+- **Not yet:**
+  - choosing which jobs each computer does;
+  - one list of library folders for all the computers (each keeps its own, set from the library's when it joins);
+  - people's face pictures on a computer that hasn't downloaded those photos.
+
 ### What stays on your PC and what doesn't
 - Indexing, thumbnails, transcripts, text recognition, sharpness, similar photos and description search all run
   locally. Nothing is uploaded.
@@ -311,6 +345,9 @@ works out live in its own database.
   network that have the passphrase.
 - Publishing to OneDrive is **off until you turn it on**. When on, it writes into your own OneDrive what you chose:
   captions (the text of your transcripts), tags, albums and favorites.
+- Sharing the library is **off until you turn it on**. When on, the library's data and thumbnails go into the OneDrive
+  folder you chose. That's everything the app knows about each photo, including people's names and where their faces
+  are. Anyone you share that folder with in OneDrive can read it.
 
 ## Getting started
 
@@ -397,7 +434,9 @@ dotnet run --project src/PhotoGallery.App
 ### Your data
 The database, thumbnail and video caches, AI models, settings, `app.log` and videos being compressed (`compress`) live in
 `%LocalAppData%\PhotoGallery`.
-Deleting that folder resets the app; your photos aren't touched. Caches are never kept inside a OneDrive folder.
+Deleting that folder resets the app; your photos aren't touched. Caches are never kept inside a OneDrive folder. A
+shared library's folder in OneDrive is the exception: it holds the library's data and thumbnails, for the other
+computers. `--data <folder>` on the command line starts a copy of the app with another data folder.
 
 ## Project layout
 

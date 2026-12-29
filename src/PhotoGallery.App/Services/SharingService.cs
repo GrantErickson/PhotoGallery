@@ -272,6 +272,11 @@ public sealed class SharingService(AppServices services)
         progress?.Report("Getting the library ready to share…");
         using (await services.Indexing.HoldAsync(CancellationToken.None)) // nothing changes the library halfway
         {
+            // The way back, should sharing ever need undoing: the database as it was, beside the one in use.
+            progress?.Report("Keeping a copy of the library as it is now…");
+            var before = Path.Combine(services.Paths.Root, $"gallery.before-sharing-{DateTime.Now:yyyy-MM-dd-HHmmss}.db");
+            await Task.Run(() => services.Database.SaveCopy(before));
+            Log.Info($"Sharing: the database from before is kept as {Path.GetFileName(before)}");
             await Task.Run(() => new SyncReplica(services.Database, folder).StartSharing());
             services.Settings.SharedLibraryFolder = path;
             services.SaveSettings();

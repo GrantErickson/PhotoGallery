@@ -285,8 +285,10 @@ Each phase ends with something that can be tried.
    outside services (OneDrive's people and tags, publishing, place names, compressing videos, estimated dates and
    locations) and removing a library folder only on the computer in charge. A joined library takes the old one's
    place the next time the app starts (the old database kept, renamed; caches under the old ids cleared). Tried in
-   the app with two copies on scratch data on this PC (`PHOTOGALLERY_DATA` gives each its own data folder): sharing,
-   joining, handing over charge, and ratings each way, which arrived about 5 seconds after they were made.
+   the app with two copies on scratch data on this PC (`PHOTOGALLERY_DATA` or `--data` gives each its own data
+   folder): sharing, joining, handing over charge, and ratings each way, which arrived about 5 seconds after they
+   were made. Sharing first keeps a copy of the database as it was (`gallery.before-sharing-….db`), the way back
+   until there's a *stop sharing*. Merged into main on 2026-12-29.
    *Still to do:* which work each computer does, and none on battery; only the text half of the search model on
    computers that don't make search data; a warning when the library folder stops being kept on the computer; the
    library folders themselves shared (each computer keeps its own list now, taken from the full copy when joining).

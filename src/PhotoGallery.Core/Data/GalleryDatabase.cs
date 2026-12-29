@@ -40,6 +40,16 @@ public sealed class GalleryDatabase
         SqliteConnection.ClearPool(connection);
     }
 
+    /// <summary>
+    /// Writes a copy of the whole database to <paramref name="path"/> (a new file), as it is now: consistent even while
+    /// the app goes on using it.
+    /// </summary>
+    public void SaveCopy(string path)
+    {
+        using var db = Open();
+        db.Execute("VACUUM INTO @path", new { path }, commandTimeout: 0);
+    }
+
     public SqliteConnection Open()
     {
         var connection = new SqliteConnection(_connectionString);
