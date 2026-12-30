@@ -935,6 +935,33 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task Working_out_Live_Photos_again_sends_only_what_changed()
+    {
+        // It runs after every indexing pass: rewriting each row (to 0, then back) sent 74,000 changes a time.
+        var main = NewComputer(@"Q:\OneDrive");
+        var still = Add(main, @"2024\IMG_0840.JPG", change: m => m.ContentId = "ABC");
+        var mov = Add(main, @"2024\IMG_0840.MOV", change: m => { m.Kind = MediaKind.Video; m.ContentId = "ABC"; m.DurationMs = 2800; });
+        var cloud = Add(main, @"2024\20260924_031147076_iOS.heic", change: m => m.ContentId = "XYZ");
+        var pixel = Add(main, @"2024\PXL_1.MP.jpg", change: m => { m.MotionLength = 5000; m.MotionOffset = 10; });
+        main.Media.RecomputeMotion();
+        main.Replica.StartSharing("Main");
+        await main.SyncAsync();
+
+        main.Media.RecomputeMotion();
+        Assert.Equal(0, (await main.SyncAsync()).Written);
+
+        var later = Add(main, @"2024\IMG_0841.MOV", change: m => { m.Kind = MediaKind.Video; m.ContentId = "XYZ"; m.DurationMs = 2500; });
+        await main.SyncAsync();
+        main.Media.RecomputeMotion();
+        Assert.Equal(2, (await main.SyncAsync()).Written); // the still that has its video now, and the video
+        Assert.Equal(MotionSource.LocalPair, main.Media.Get(cloud.Id)!.Motion);
+        Assert.Equal(later.Id, main.Media.Get(cloud.Id)!.PairedId);
+        Assert.True(main.Media.Get(later.Id)!.IsHidden);
+        Assert.Equal(mov.Id, main.Media.Get(still.Id)!.PairedId);
+        Assert.Equal(MotionSource.Embedded, main.Media.Get(pixel.Id)!.Motion);
+    }
+
+    [Fact]
     public async Task A_library_joined_in_the_app_takes_the_old_ones_place_at_the_next_start()
     {
         var main = NewComputer(@"Q:\OneDrive");

@@ -249,15 +249,16 @@ public sealed class MediaRepository(GalleryDatabase database)
     /// Android embedded motion, and iPhone stills whose video only exists in OneDrive: the ones OneDrive says are Live
     /// Photos (CloudLive) or, until it has said, stills with an Apple content identifier (which many plain photos have too).
     /// </summary>
+    /// <remarks>
+    /// Works out every row's state first and writes only the rows it changes: a shared library notes every write as a
+    /// change for the other computers, and this runs after each indexing pass.
+    /// </remarks>
     public void RecomputeMotion()
     {
         using var db = database.Open();
         using var tx = db.BeginTransaction();
         db.Execute(
             """
-            UPDATE Media SET IsHidden = 0, PairedId = NULL WHERE PairedId IS NOT NULL OR IsHidden = 1;
-            UPDATE Media SET Motion = 0 WHERE Motion IN (1, 2, 3);
-
             CREATE TEMP TABLE IF NOT EXISTS Pairs (StillId INTEGER PRIMARY KEY, VideoId INTEGER);
             DELETE FROM Pairs;
             INSERT INTO Pairs (StillId, VideoId)
@@ -269,15 +270,29 @@ public sealed class MediaRepository(GalleryDatabase database)
             WHERE s.Kind IN (1, 3) AND s.ContentId IS NOT NULL;
             DELETE FROM Pairs WHERE VideoId IS NULL;
 
-            UPDATE Media SET Motion = 1, PairedId = (SELECT VideoId FROM Pairs WHERE StillId = Media.Id)
-             WHERE Id IN (SELECT StillId FROM Pairs);
-            UPDATE Media SET IsHidden = 1, PairedId = (SELECT min(StillId) FROM Pairs WHERE VideoId = Media.Id)
-             WHERE Id IN (SELECT VideoId FROM Pairs);
+            -- Each row as it should be. Motion 1-3 are worked out again from scratch (Base: 0 for them); other values
+            -- (CloudMissing, said by OneDrive) stay. A still in a pair is a LocalPair pointing at its video; a video in
+            -- one is hidden, pointing at its first still; embedded motion, then OneDrive's Live Photos, for the rest.
+            CREATE TEMP TABLE IF NOT EXISTS MotionState (Id INTEGER PRIMARY KEY, Motion INTEGER, PairedId INTEGER, IsHidden INTEGER);
+            DELETE FROM MotionState;
+            INSERT INTO MotionState (Id, Motion, PairedId, IsHidden)
+            SELECT m.Id,
+                   CASE WHEN ps.StillId IS NOT NULL THEN 1
+                        WHEN b.Base = 0 AND m.MotionLength > 0 THEN 2
+                        WHEN b.Base = 0 AND m.Kind = 1 AND pv.VideoId IS NULL
+                             AND (m.CloudLive = 1 OR m.CloudLive IS NULL AND m.ContentId IS NOT NULL) THEN 3
+                        ELSE b.Base END,
+                   coalesce(ps.VideoId, pv.StillId),
+                   CASE WHEN pv.VideoId IS NOT NULL THEN 1 WHEN m.IsHidden = 1 THEN 0 ELSE m.IsHidden END
+            FROM Media m
+            JOIN (SELECT Id, CASE WHEN Motion IN (1, 2, 3) THEN 0 ELSE Motion END AS Base FROM Media) b ON b.Id = m.Id
+            LEFT JOIN Pairs ps ON ps.StillId = m.Id
+            LEFT JOIN (SELECT VideoId, min(StillId) AS StillId FROM Pairs GROUP BY VideoId) pv ON pv.VideoId = m.Id;
 
-            UPDATE Media SET Motion = 2 WHERE MotionLength > 0 AND Motion = 0;
-
-            UPDATE Media SET Motion = 3
-             WHERE Kind = 1 AND Motion = 0 AND PairedId IS NULL AND (CloudLive = 1 OR CloudLive IS NULL AND ContentId IS NOT NULL);
+            UPDATE Media SET Motion = s.Motion, PairedId = s.PairedId, IsHidden = s.IsHidden
+              FROM MotionState s
+             WHERE s.Id = Media.Id
+               AND (Media.Motion IS NOT s.Motion OR Media.PairedId IS NOT s.PairedId OR Media.IsHidden IS NOT s.IsHidden);
             """, transaction: tx);
         tx.Commit();
     }
