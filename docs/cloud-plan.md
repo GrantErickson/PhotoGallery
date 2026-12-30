@@ -163,10 +163,17 @@ it has; the computer in charge, with every photo, makes all the rest.
 - Only a thumbnail no pack has yet (or one that's out of date) goes into a pack, so two computers don't both share the
   same photo's.
 - Packs are never edited. A thumbnail made again (an edit, a rotation, a new version of the file) goes into a new
-  pack; packs mostly made of replaced thumbnails are rewritten during a full copy (*still to do*).
+  pack. A pack with no thumbnail left in it is deleted by the computer that made it, hourly or on *Tidy up the shared
+  folder*, once nothing about thumbnails waits to be written out from there and every other computer heard from in
+  35 days has caught up with it (so no row anywhere still points to the pack). The newest is kept, so its number
+  isn't used again; a computer whose own pack is gone packs what was in it again. *Built* (2026-12-30). Packs mostly
+  made of replaced thumbnails, rewritten during a full copy: *still to do*.
 - Which pack holds each photo's thumbnail, and which version of the photo it shows, is a shared table, so it
   travels with the other changes. A computer showing a photo takes a pack's thumbnail if it shows the photo as it is
-  now; an older one only while it can't make one itself, until it can. *Built* (phase 4).
+  now; an older one only while it can't make one itself, until it can. *Built* (phase 4). A row is deleted and made
+  again when its thumbnail is packed again, not updated: an update carries only the columns that changed, so the same
+  photo packed on two computers at once merged into one computer's name with the other's pack number (fixed
+  2026-12-30).
 - Each computer keeps the packs and copies thumbnails into its own cache as it shows them. A laptop short of space
   can leave the packs online-only and download one the first time it shows a photo from it.
 - Face pictures (14 MB today) go the same way (*still to do*).
@@ -279,6 +286,7 @@ Each phase ends with something that can be tried.
    (marked, so it's made again once the photo is on its disk). Adds database version 28 (the ThumbPacks table): if
    main gets a version 28 first, this one is renumbered at the merge. Tested with two computers sharing a temporary
    folder, through edits made on either (35 tests in all).
+   Packs no thumbnail is in any more are deleted once every computer has caught up (2026-12-30).
    *Still to do:* face pictures in packs, and rewriting packs mostly made of replaced thumbnails during a full copy.
 5. **In the app**, *partly built*: Settings › Share this library (start on the main PC, join on another, rebuild a
    computer that was away too long, each computer and when it was last heard from, putting this computer in charge

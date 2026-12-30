@@ -1159,6 +1159,111 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_pack_no_thumbnail_is_in_any_more_goes_once_every_computer_knows()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        var mainCache = Path.Combine(_temp, "main-thumbs");
+        var onMain = new ThumbPacks(main.Database, Folder, mainCache);
+        var onLaptop = new ThumbPacks(laptop.Database, Folder, Path.Combine(_temp, "laptop-thumbs"));
+        PutThumb(mainCache, a.Id, "a");
+        onMain.Write(); // pack 1: a
+        PutThumb(mainCache, b.Id, "b");
+        onMain.Write(); // pack 2: b
+        await SyncAllAsync(main, laptop);
+        var inUse = onMain.Prune();
+        Assert.Equal((0, 0), (inUse.Removed, inUse.Waiting)); // both in use
+
+        // Edited and packed again: nothing is in pack 1 now.
+        Edit(main, a.Id, 1000);
+        PutThumb(mainCache, a.Id, "a edited");
+        onMain.Write(); // pack 3
+        var held = onMain.Prune();
+        Assert.Equal((0, 1), (held.Removed, held.Waiting)); // the move isn't written out yet
+        await main.SyncAsync();
+        held = onMain.Prune();
+        Assert.Equal((0, 1), (held.Removed, held.Waiting));
+        Assert.Equal(["Laptop"], held.WaitingFor); // which still shows a from pack 1
+        Assert.Equal(Thumb("a"), (await onLaptop.ReadAsync(a.Id, Ct))!.Value.Jpeg);
+
+        await SyncAllAsync(laptop, main);
+        var pruned = onMain.Prune();
+        Assert.Equal((1, 0), (pruned.Removed, pruned.Waiting));
+        Assert.True(pruned.Bytes > 0);
+        Assert.False(File.Exists(onMain.PackPath(main.Id, 1)));
+        Assert.True(File.Exists(onMain.PackPath(main.Id, 2)));
+        Assert.Equal(Thumb("a edited"), (await onLaptop.ReadAsync(a.Id, Ct))!.Value.Jpeg);
+
+        // The newest stays with nothing in it, or its number would be used again.
+        main.Media.Remove([a.Id]);
+        await SyncAllAsync(main, laptop);
+        Assert.Equal(0, onMain.Prune().Removed);
+        Assert.True(File.Exists(onMain.PackPath(main.Id, 3)));
+
+        // A pack gone that still had thumbnails in it (lost, or a restored copy that knew older ones): they're packed again.
+        File.Delete(onMain.PackPath(main.Id, 2));
+        Assert.Equal(1, onMain.Write());
+        await SyncAllAsync(main, laptop);
+        Assert.Equal(Thumb("b"), (await onLaptop.ReadAsync(b.Id, Ct))!.Value.Jpeg);
+    }
+
+    [Fact]
+    public async Task A_pack_another_computer_moved_a_thumbnail_out_of_waits_for_every_computer_to_hear_of_it()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        var kitchen = await JoinAsync(@"E:\OneDrive", "Kitchen");
+        var mainCache = Path.Combine(_temp, "main-thumbs");
+        var laptopCache = Path.Combine(_temp, "laptop-thumbs");
+        var onMain = new ThumbPacks(main.Database, Folder, mainCache);
+        PutThumb(mainCache, a.Id, "a");
+        onMain.Write(); // pack 1: a
+        PutThumb(mainCache, b.Id, "b");
+        onMain.Write(); // pack 2: b
+        await SyncAllAsync(main, laptop, kitchen);
+
+        // Edited and packed again on the laptop: the main PC hears of it, the kitchen PC not yet.
+        using (var db = laptop.Database.Open()) db.Execute("UPDATE Media SET OnlineOnly = 0 WHERE Id = @Id", a);
+        Edit(laptop, a.Id, 1000);
+        PutThumb(laptopCache, a.Id, "a edited");
+        new ThumbPacks(laptop.Database, Folder, laptopCache).Write();
+        await laptop.SyncAsync();
+        await main.SyncAsync();
+
+        var held = onMain.Prune();
+        Assert.Equal((0, 1), (held.Removed, held.Waiting));
+        Assert.Equal(["Kitchen"], held.WaitingFor); // which still has a in pack 1
+        await kitchen.SyncAsync();
+        Assert.Equal(1, onMain.Prune().Removed);
+        Assert.False(File.Exists(onMain.PackPath(main.Id, 1)));
+    }
+
+    [Fact]
+    public async Task A_photo_packed_on_two_computers_at_once_comes_out_as_one_of_them_not_a_mix()
+    {
+        var (main, laptop, a, _) = await TwoComputersAsync();
+        var mainCache = Path.Combine(_temp, "main-thumbs");
+        var laptopCache = Path.Combine(_temp, "laptop-thumbs");
+        var onMain = new ThumbPacks(main.Database, Folder, mainCache);
+        var onLaptop = new ThumbPacks(laptop.Database, Folder, laptopCache);
+        PutThumb(mainCache, a.Id, "a");
+        onMain.Write();
+        Edit(main, a.Id, 1000);
+        await SyncAllAsync(main, laptop);
+
+        // Both have it on their disk, make it again and pack it before either hears of the other's: the main PC's goes in
+        // its pack 2, the laptop's in its pack 1 (the number the main PC's old one had).
+        using (var db = laptop.Database.Open()) db.Execute("UPDATE Media SET OnlineOnly = 0 WHERE Id = @Id", a);
+        PutThumb(mainCache, a.Id, "made on the main PC");
+        PutThumb(laptopCache, a.Id, "made on the laptop");
+        Assert.Equal(1, onMain.Write());
+        Assert.Equal(1, onLaptop.Write());
+        await SyncAllAsync(main, laptop);
+
+        var there = (await onMain.ReadAsync(a.Id, Ct))?.Jpeg;
+        Assert.Contains(there, new[] { Thumb("made on the main PC"), Thumb("made on the laptop") });
+        Assert.Equal(there, (await onLaptop.ReadAsync(a.Id, Ct))?.Jpeg);
+    }
+
+    [Fact]
     public async Task An_out_of_date_thumbnail_is_shown_until_a_current_one_can_be_had()
     {
         var (main, laptop, _, b) = await TwoComputersAsync();

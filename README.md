@@ -333,8 +333,10 @@ works out live in its own database.
     one (what a computer joining reads on top of it); the last four are kept, as restore points;
   - each computer's change files go once a full copy has them and every other computer has taken them in, checked
     hourly. A computer not heard from in 35 days doesn't hold them back;
-  - *Tidy up the shared folder*, in Settings on the computer in charge, writes a full copy now and lets go of the
-    change files it has. Settings says how many went, and which computer the rest are waiting for;
+  - a thumbnail pack with no thumbnail left in it (all of them made again since) goes too, once every other computer
+    has caught up with the one that made it;
+  - *Tidy up the shared folder*, in Settings on the computer in charge, writes a full copy now and lets go of what
+    nothing needs any more. Settings says how much went, and which computer the rest are waiting for;
   - *Rebuild from the full copy*, in Settings, is for a computer that was away too long.
 - **Moving the folder:** close Photo Gallery on every computer, then move it in OneDrive. Each computer then says it
   can't find it: *Find the shared folder…*, in Settings, says where it is now. Until then that computer doesn't write

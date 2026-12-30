@@ -65,7 +65,7 @@
                     <Button x:Name="ShareRestartButton" Content="Restart now" Click="OnRestart" Style="{StaticResource AccentButtonStyle}" Visibility="Collapsed" />
                     <Button x:Name="ShareSyncButton" Content="Sync now" Click="OnShareSync" Visibility="Collapsed" />
                     <Button x:Name="ShareTidyButton" Content="Tidy up the shared folder" Click="OnShareTidy" Visibility="Collapsed"
-                            ToolTipService.ToolTip="Writes a full copy of the library now, then lets go of the change files it has once every computer has taken them in" />
+                            ToolTipService.ToolTip="Writes a full copy of the library now, then lets go of the change files it has and the thumbnail packs nothing is in any more, once every computer has caught up" />
                     <Button x:Name="ShareTakeChargeButton" Content="Put this computer in charge" Click="OnShareTakeCharge" Visibility="Collapsed" />
                     <Button x:Name="ShareRebuildButton" Content="Rebuild from the full copy" Click="OnShareRebuild" Visibility="Collapsed" />
                 </StackPanel>

@@ -212,18 +212,32 @@ public sealed class SharingService(AppServices services)
 
     private void Prune(bool asked)
     {
-        var pruned = _replica!.PruneOwnChanges();
+        var changes = _replica!.PruneOwnChanges();
         if (_inCharge) SyncReplica.PruneCopies(_replica.Folder);
-        if (pruned.Removed > 0) Log.Info($"Sharing: {pruned.Removed:N0} change files ({pruned.Bytes / 1048576.0:N1} MB) a full copy has were let go");
+        var packs = _packs!.Prune();
+        if (changes.Removed > 0) Log.Info($"Sharing: {changes.Removed:N0} change files ({MB(changes.Bytes)}) a full copy has were let go");
+        if (packs.Removed > 0) Log.Info($"Sharing: {packs.Removed:N0} thumbnail packs ({MB(packs.Bytes)}) no thumbnail is in any more were let go");
         if (!asked && TidyStatus is null) return; // Settings only says once a tidy-up was asked for
-        var said = pruned.Removed > 0
-            ? $"Tidied up at {DateTime.Now:t}: {pruned.Removed:N0} change files ({pruned.Bytes / 1048576.0:N0} MB) the full copy has were let go."
-            : $"Tidied up at {DateTime.Now:t}: no change files to let go.";
-        if (pruned.Waiting > 0)
-            said += $" {pruned.Waiting:N0} more go once {string.Join(" and ", pruned.WaitingFor)} {(pruned.WaitingFor.Count == 1 ? "has" : "have")} taken them in.";
+
+        var gone = new List<string>();
+        if (changes.Removed > 0) gone.Add($"{changes.Removed:N0} change files ({MB(changes.Bytes)})");
+        if (packs.Removed > 0) gone.Add($"{packs.Removed:N0} thumbnail packs ({MB(packs.Bytes)})");
+        var said = gone.Count > 0
+            ? $"Tidied up at {DateTime.Now:t}: {string.Join(" and ", gone)} nothing needs any more were let go."
+            : $"Tidied up at {DateTime.Now:t}: nothing to let go.";
+        var held = new List<string>();
+        if (changes.Waiting > 0) held.Add($"{changes.Waiting:N0} change files");
+        if (packs.Waiting > 0) held.Add($"{packs.Waiting:N0} thumbnail packs");
+        var waitingFor = changes.WaitingFor.Union(packs.WaitingFor).ToList();
+        if (held.Count > 0)
+            said += waitingFor.Count > 0
+                ? $" {string.Join(" and ", held)} more go once {string.Join(" and ", waitingFor)} {(waitingFor.Count == 1 ? "has" : "have")} caught up."
+                : $" {string.Join(" and ", held)} more go within the hour.";
         TidyStatus = said;
         StateChanged?.Invoke();
     }
+
+    private static string MB(long bytes) => $"{bytes / 1048576.0:N0} MB";
 
     private volatile bool _tidyNow;
 
