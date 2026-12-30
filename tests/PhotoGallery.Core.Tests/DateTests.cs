@@ -92,6 +92,38 @@ public sealed class DateTests : IDisposable
     }
 
     [Fact]
+    public async Task A_video_OneDrive_gives_a_new_time_keeps_its_thumbnail_and_a_photo_gets_a_new_one()
+    {
+        var video = MakeFile(@"Camera\clip.mp4", written: new DateTime(2026, 12, 1, 9, 0, 0));
+        var photo = MakeFile(@"Camera\a.jpg", written: new DateTime(2026, 12, 1, 9, 0, 0));
+        await IndexLibraryAsync();
+
+        // OneDrive changed its own details of both (captions published, made a favorite): new times, the same bytes.
+        var touched = new DateTime(2026, 12, 30, 5, 31, 36);
+        File.SetLastWriteTime(video, touched);
+        File.SetLastWriteTime(photo, touched);
+        var (result, changed) = await IndexNotingChangesAsync();
+
+        Assert.Equal(2, result.Updated); // both take their new times...
+        var state = _media.GetIndexState();
+        Assert.Equal(File.GetLastWriteTimeUtc(video).Ticks, state[video].FileModified);
+        Assert.Equal([state[photo].Id], changed); // ...and only the photo's thumbnail is made again
+
+        File.WriteAllBytes(video, [1, 2, 3, 4]); // a new size: a new video
+        (_, changed) = await IndexNotingChangesAsync();
+        Assert.Equal([state[video].Id], changed);
+    }
+
+    /// <summary>Indexes the library, noting whose bytes changed (their thumbnails are made again).</summary>
+    private async Task<(IndexResult Result, List<long> Changed)> IndexNotingChangesAsync()
+    {
+        var changed = new List<long>();
+        var indexer = new LibraryIndexer(_database, _media);
+        indexer.ItemsChanged += changed.AddRange;
+        return (await indexer.RunAsync([_library], ct: TestContext.Current.CancellationToken), changed);
+    }
+
+    [Fact]
     public async Task Files_without_a_date_are_read_again_once_to_put_back_those_moved_before()
     {
         var path = MakeFile(@"Headshots\a.jpg", written: new DateTime(2026, 12, 7, 6, 4, 50), created: new DateTime(2026, 11, 14, 3, 58, 13));

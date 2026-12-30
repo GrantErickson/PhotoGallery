@@ -54,15 +54,15 @@ public sealed partial class PublishTests : IDisposable
 
     private static readonly PublishOptions Everything = new(Captions: true, Tags: true, Albums: true, FavoritesMinStars: 5);
 
-    /// <summary>A file in the library that OneDrive has as item "D!{id}".</summary>
-    private long Add(string name, MediaKind kind = MediaKind.Photo, long size = 1000)
+    /// <summary>A file in the library that OneDrive has as item "D!{id}" (again: indexed again, as it is now).</summary>
+    private long Add(string name, MediaKind kind = MediaKind.Photo, long size = 1000, long modified = 1)
     {
         long id;
         using (var db = _database.Open())
         using (var tx = db.BeginTransaction())
         {
             const string folder = @"D:\OneDrive\Pictures";
-            var item = new MediaItem { Path = Path.Combine(folder, name), FileName = name, FileSize = size, FileModified = 1, Kind = kind };
+            var item = new MediaItem { Path = Path.Combine(folder, name), FileName = name, FileSize = size, FileModified = modified, Kind = kind };
             item.FolderId = _media.EnsureFolder(db, tx, _media.GetFolderIds(), folder, folder);
             _media.Upsert(db, tx, item, folder);
             id = item.Id;
@@ -173,6 +173,46 @@ public sealed partial class PublishTests : IDisposable
         _oneDrive.Tracks[$"D!{video}"].Clear(); // OneDrive dropped them with the new version
         await Publisher().RunAsync(Everything, Ct);
         Assert.Single(_oneDrive.Tracks[$"D!{video}"]);
+    }
+
+    [Fact]
+    public async Task Captions_going_up_dont_make_a_video_start_over_when_OneDrive_gives_it_a_new_time()
+    {
+        var video = AddVideo("clip.mov", "Look at that.");
+        var photo = Add("photo.jpg");
+        using (var db = _database.Open())
+            db.Execute(
+                """
+                UPDATE Media SET Quality = 0.5 WHERE Id IN (@video, @photo);
+                INSERT INTO Embeddings (MediaId, FileSize, FileModified, Vector) SELECT Id, FileSize, FileModified, x'01' FROM Media WHERE Id IN (@video, @photo);
+                INSERT INTO ThumbPacks (MediaId, Computer, Pack, Offset, Length, FileSize, FileModified, Edited)
+                SELECT Id, 'Main', 1, 0, 10, FileSize, FileModified, 0 FROM Media WHERE Id IN (@video, @photo);
+                """, new { video, photo });
+        await Publisher().RunAsync(Everything, Ct);
+        var track = Assert.Single(_oneDrive.Tracks[$"D!{video}"]).Id;
+
+        // Captions in OneDrive give the video a new time there, and the file here takes it: indexed again, at the same size.
+        Add("clip.mov", MediaKind.Video, modified: 2);
+        Add("photo.jpg", modified: 2);
+
+        Assert.NotNull(_transcripts.Get(video)); // not transcribed again...
+        Assert.Empty(_transcripts.GetBacklog(10));
+        _oneDrive.Requests.Clear();
+        Assert.Equal(0, (await Publisher().RunAsync(Everything, Ct)).Sent); // ...so its captions aren't taken back or sent again
+        Assert.DoesNotContain(_oneDrive.Requests, r => r.Method != "GET");
+        Assert.Equal(track, Assert.Single(_oneDrive.Tracks[$"D!{video}"]).Id);
+
+        // What it looks like stays with it; a photo's is worked out again, as a photo can change and keep its size.
+        using var check = _database.Open();
+        Assert.Equal((2L, 2L, 0.5), check.QuerySingle<(long, long, double)>(
+            "SELECT (SELECT FileModified FROM Embeddings WHERE MediaId = @video), (SELECT FileModified FROM ThumbPacks WHERE MediaId = @video), Quality FROM Media WHERE Id = @video",
+            new { video }));
+        Assert.Equal(0, check.ExecuteScalar<long>("SELECT count(*) FROM Embeddings WHERE MediaId = @photo", new { photo }));
+        Assert.Null(check.ExecuteScalar<double?>("SELECT Quality FROM Media WHERE Id = @photo", new { photo }));
+
+        // A new size is a new video: started over.
+        Add("clip.mov", MediaKind.Video, size: 900, modified: 3);
+        Assert.Null(_transcripts.Get(video));
     }
 
     [Fact]

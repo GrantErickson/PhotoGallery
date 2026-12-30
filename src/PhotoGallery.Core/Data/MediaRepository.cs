@@ -106,7 +106,8 @@ public sealed class MediaRepository(GalleryDatabase database)
     /// Inserts or updates files by path. Rating, album membership and tags survive a re-index, and so does an estimated
     /// (or removed) location unless the file now has its own. A file with no date of its own keeps an estimated date, and
     /// otherwise the earliest it was given: changing a file (OneDrive rewrites its time when it's made a favorite there)
-    /// doesn't move it in the timeline.
+    /// doesn't move it in the timeline. A video at the same size is the same video (<see cref="SameFile"/>): what was
+    /// worked out from it, and put in OneDrive for it, stays.
     /// </summary>
     public void Upsert(SqliteConnection db, SqliteTransaction tx, MediaItem item, string folderPath)
     {
@@ -114,7 +115,7 @@ public sealed class MediaRepository(GalleryDatabase database)
         // (0, unshared: the next number).
         item.Id = Sync.SyncIds.ForMedia(db, tx, item.Path, database.Paths) ?? 0;
         item.Id = db.ExecuteScalar<long>(
-            """
+            $"""
             INSERT INTO Media (Id, FolderId, Path, FileName, FileSize, FileModified, Kind, DateTaken, UtcOffset, DateSource, Width,
                                Height, Orientation, DurationMs, CameraMake, CameraModel, Latitude, Longitude, IsScreenshot,
                                ContentId, MotionOffset, MotionLength, Motion, OnlineOnly)
@@ -122,11 +123,11 @@ public sealed class MediaRepository(GalleryDatabase database)
                     @Height, @Orientation, @DurationMs, @CameraMake, @CameraModel, @Latitude, @Longitude, @IsScreenshot,
                     @ContentId, @MotionOffset, @MotionLength, @Motion, @OnlineOnly)
             ON CONFLICT(Path) DO UPDATE SET
-                QuickHash = CASE WHEN Media.FileSize = excluded.FileSize AND Media.FileModified = excluded.FileModified THEN Media.QuickHash END,
-                PerceptualHash = CASE WHEN Media.FileSize = excluded.FileSize AND Media.FileModified = excluded.FileModified THEN Media.PerceptualHash END,
-                Sharpness = CASE WHEN Media.FileSize = excluded.FileSize AND Media.FileModified = excluded.FileModified THEN Media.Sharpness END,
-                Utility = CASE WHEN Media.FileSize = excluded.FileSize AND Media.FileModified = excluded.FileModified THEN Media.Utility END,
-                Quality = CASE WHEN Media.FileSize = excluded.FileSize AND Media.FileModified = excluded.FileModified THEN Media.Quality END,
+                QuickHash = CASE WHEN {SameFile} THEN Media.QuickHash END,
+                PerceptualHash = CASE WHEN {SameFile} THEN Media.PerceptualHash END,
+                Sharpness = CASE WHEN {SameFile} THEN Media.Sharpness END,
+                Utility = CASE WHEN {SameFile} THEN Media.Utility END,
+                Quality = CASE WHEN {SameFile} THEN Media.Quality END,
                 PoiId = CASE WHEN excluded.Latitude IS NULL AND Media.LocationSource <> 0
                                OR Media.Latitude IS excluded.Latitude AND Media.Longitude IS excluded.Longitude THEN Media.PoiId END,
                 FolderId = excluded.FolderId, FileName = excluded.FileName, FileSize = excluded.FileSize,
@@ -158,6 +159,11 @@ public sealed class MediaRepository(GalleryDatabase database)
         PlaceRepository.Refile(db, tx, item.Id);
         db.Execute(
             """
+            UPDATE Transcripts SET FileModified = @FileModified WHERE MediaId = @Id AND @Kind = 2 AND FileSize = @FileSize AND FileModified <> @FileModified;
+            UPDATE PhotoText SET FileModified = @FileModified WHERE MediaId = @Id AND @Kind = 2 AND FileSize = @FileSize AND FileModified <> @FileModified;
+            UPDATE Embeddings SET FileModified = @FileModified WHERE MediaId = @Id AND @Kind = 2 AND FileSize = @FileSize AND FileModified <> @FileModified;
+            UPDATE ThumbPacks SET FileModified = @FileModified WHERE MediaId = @Id AND @Kind = 2 AND FileSize = @FileSize AND FileModified <> @FileModified;
+            UPDATE PublishedCaptions SET FileModified = @FileModified WHERE MediaId = @Id AND @Kind = 2 AND FileSize = @FileSize AND FileModified <> @FileModified;
             DELETE FROM Transcripts WHERE MediaId = @Id AND (FileSize <> @FileSize OR FileModified <> @FileModified);
             DELETE FROM PhotoText WHERE MediaId = @Id AND (FileSize <> @FileSize OR FileModified <> @FileModified);
             DELETE FROM Embeddings WHERE MediaId = @Id AND (FileSize <> @FileSize OR FileModified <> @FileModified);
@@ -171,8 +177,16 @@ public sealed class MediaRepository(GalleryDatabase database)
                     trim(coalesce(@CameraMake, '') || ' ' || coalesce(@CameraModel, '')),
                     (SELECT Text FROM Transcripts WHERE MediaId = @Id),
                     (SELECT nullif(Text, '') FROM PhotoText WHERE MediaId = @Id));
-            """, new { item.Id, item.FileName, folderPath, item.CameraMake, item.CameraModel, item.FileSize, item.FileModified }, tx);
+            """, new { item.Id, item.FileName, folderPath, item.CameraMake, item.CameraModel, item.FileSize, item.FileModified, item.Kind }, tx);
     }
+
+    /// <summary>
+    /// The row's file is the one indexed before: the same size and time, or for a video the same size alone. OneDrive
+    /// gives a video a new time when it changes its own details of it (captions published there), and a video's picture
+    /// or sound doesn't change without its size changing. A photo can (turned on its side, one byte), so it goes by both.
+    /// </summary>
+    private const string SameFile =
+        "Media.FileSize = excluded.FileSize AND (Media.FileModified = excluded.FileModified OR Media.Kind = 2 AND excluded.Kind = 2)";
 
     /// <summary>
     /// The file is about to be replaced by one with the same picture and sound in less space (a compressed video): the row

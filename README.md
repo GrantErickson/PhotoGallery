@@ -222,7 +222,9 @@ works out live in its own database.
   people, names and faces.
 - **Publish to OneDrive** (Settings), so what you add here shows on OneDrive's website and in its app, and to family
   you share an album with there. Each part is off until you turn it on:
-  - **captions** on videos, from their transcripts (OneDrive's player shows them under CC);
+  - **captions** on videos, from their transcripts (OneDrive's player shows them under CC). Adding them gives the
+    video a new modified time in OneDrive and on your PC; a video whose size hasn't changed keeps its transcript,
+    thumbnail and search data;
   - **tags** you add here;
   - **albums** made here, as OneDrive albums, to share from OneDrive;
   - **favorites**: photos with at least the stars you choose.

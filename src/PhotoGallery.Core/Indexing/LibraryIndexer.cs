@@ -101,7 +101,9 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
                     var nowLocal = known.OnlineOnly && !file.OnlineOnly;
                     var undated = rereadUndated && (known.DateSource == DateSource.FileModified || known.DateSource.IsEstimate());
                     if (!rereadAll && !fileChanged && !nowLocal && !undated) continue;
-                    work.Add((file.Path, root, file, false, fileChanged));
+                    // A video at the same size is the same video, its thumbnail too (MediaRepository.SameFile).
+                    var bytesChanged = known.FileSize != file.Size || (known.FileModified != file.Modified && file.Kind != MediaKind.Video);
+                    work.Add((file.Path, root, file, false, bytesChanged));
                 }
                 else
                 {
