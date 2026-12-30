@@ -286,19 +286,48 @@ public sealed partial class SyncReplica
     }
 
     /// <summary>
-    /// Lets this computer's change files go once the newest copy includes them and they're older than
-    /// <see cref="KeepChanges"/> (only it writes or removes them). Returns how many went.
+    /// What letting go of change files did: how many went and their size, and how many more the newest copy has that
+    /// wait for the computers named to read them.
     /// </summary>
-    public int PruneOwnChanges()
+    public sealed record PruneResult(int Removed, long Bytes, int Waiting, IReadOnlyList<string> WaitingFor);
+
+    /// <summary>
+    /// Lets this computer's change files go once the newest copy includes them (a computer joining starts from it) and
+    /// every other computer heard from within <see cref="KeepChanges"/> has read them; one away longer rebuilds from the
+    /// copy when it's back. Only this computer writes or removes its files.
+    /// </summary>
+    public PruneResult PruneOwnChanges()
     {
-        if (LatestCopy(folder) is not { } latest) return 0;
+        if (LatestCopy(folder) is not { } latest) return new(0, 0, 0, []);
         var me = Id;
         var included = ReadManifest(latest).Includes.GetValueOrDefault(me);
-        var removed = 0;
+        var upTo = included;
+        var waitingFor = new List<string>();
+        foreach (var other in folder.ComputerIds().Where(c => c != me).Order(StringComparer.Ordinal))
+        {
+            var info = folder.ReadComputer(other);
+            if (info is not null && info.Written < DateTimeOffset.UtcNow - KeepChanges) continue;
+            var read = info?.Read.GetValueOrDefault(me) ?? 0; // what it has read can't be told (yet): it may need them all
+            if (read >= included) continue;
+            upTo = Math.Min(upTo, read);
+            waitingFor.Add(info?.Name ?? other);
+        }
+        int removed = 0, waiting = 0;
+        long bytes = 0;
         foreach (var number in folder.ChangeFileNumbers(me).Where(n => n <= included))
-            if (folder.ChangeFile(me, number) is { } path && File.GetLastWriteTimeUtc(path) < DateTime.UtcNow - KeepChanges)
-                try { File.Delete(path); removed++; } catch (IOException) { }
-        return removed;
+        {
+            if (number > upTo) { waiting++; continue; }
+            if (folder.ChangeFile(me, number) is not { } path) continue;
+            try
+            {
+                var size = new FileInfo(path).Length;
+                File.Delete(path);
+                removed++;
+                bytes += size;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+        return new(removed, bytes, waiting, waitingFor);
     }
 
     /// <summary>

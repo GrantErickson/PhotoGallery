@@ -721,23 +721,82 @@ public sealed class SyncTests : IDisposable
         Assert.False(File.Exists(oldMedia));
     }
 
-    [Fact]
-    public async Task Change_files_go_once_a_copy_has_them_and_a_computer_away_too_long_is_told()
+    /// <summary>The main PC changes a photo twice, writes a copy that has both, and changes it once more (file 3).</summary>
+    private async Task ChangesAroundACopyAsync(Computer main, MediaItem a)
     {
-        var (main, _, a, _) = await TwoComputersAsync();
-        var away = await JoinAsync(@"E:\OneDrive", "Away");
-
         for (var i = 1; i <= 2; i++) { main.Media.SetRating([a.Id], i); await main.SyncAsync(); }
         await main.Replica.WriteCopyAsync([main.Root], Ct);
         main.Media.SetRating([a.Id], 3);
         await main.SyncAsync();
-        foreach (var n in Folder.ChangeFileNumbers(main.Id))
-            File.SetLastWriteTimeUtc(Folder.ChangeFile(main.Id, n)!, DateTime.UtcNow.AddDays(-40));
+    }
 
-        Assert.Equal(2, main.Replica.PruneOwnChanges());
+    [Fact]
+    public async Task Change_files_go_once_a_copy_has_them_and_every_computer_has_read_them()
+    {
+        var (main, laptop, a, _) = await TwoComputersAsync();
+        await ChangesAroundACopyAsync(main, a);
+
+        var waiting = main.Replica.PruneOwnChanges();
+        Assert.Equal((0, 2), (waiting.Removed, waiting.Waiting)); // the laptop hasn't read them
+        Assert.Equal(["Laptop"], waiting.WaitingFor);
+
+        await laptop.SyncAsync();
+        var pruned = main.Replica.PruneOwnChanges();
+        Assert.Equal((2, 0), (pruned.Removed, pruned.Waiting));
+        Assert.True(pruned.Bytes > 0);
+        Assert.Equal([3L], Folder.ChangeFileNumbers(main.Id)); // the copy doesn't have it
+        Assert.Equal(3, laptop.Media.Get(a.Id)!.Rating);
+        var joined = await JoinAsync(@"E:\OneDrive", "Kitchen"); // from the copy, and file 3
+        Assert.Equal(3, joined.Media.Get(a.Id)!.Rating);
+    }
+
+    [Fact]
+    public async Task A_computer_away_too_long_doesnt_hold_change_files_back_and_is_told()
+    {
+        var (main, laptop, a, _) = await TwoComputersAsync();
+        var away = await JoinAsync(@"E:\OneDrive", "Away");
+        await ChangesAroundACopyAsync(main, a);
+        await laptop.SyncAsync();
+        var info = Folder.ReadComputer(away.Id)!;
+        Folder.WriteComputer(new ComputerInfo { Id = info.Id, Name = info.Name, LastFile = info.LastFile, Read = info.Read, Written = DateTimeOffset.UtcNow.AddDays(-40) });
+
+        Assert.Equal(2, main.Replica.PruneOwnChanges().Removed);
         Assert.Equal([3L], Folder.ChangeFileNumbers(main.Id));
         var result = await away.SyncAsync();
         Assert.Equal([main.Id], result.Behind);
+    }
+
+    [Fact]
+    public async Task A_computer_joining_while_a_new_copy_lets_change_files_go_starts_again_from_it()
+    {
+        var main = NewComputer(@"Q:\OneDrive");
+        var a = Add(main, @"2024\a.jpg");
+        main.Replica.StartSharing("Main");
+        await main.Replica.WriteCopyAsync([main.Root], Ct);
+        main.Media.SetRating([a.Id], 4); // after the copy: it comes in a change file
+        await main.SyncAsync();
+
+        // Just as the kitchen PC comes to that file, the main PC writes a new copy and lets the file go (nothing knows of
+        // a computer still joining).
+        var paths = new AppPaths(Path.Combine(_temp, "kitchen"));
+        paths.EnsureCreated();
+        var said = new Said
+        {
+            Heard = line =>
+            {
+                if (!line.StartsWith("Taking in the changes made since the copy: 0", StringComparison.Ordinal)) return;
+                main.Replica.WriteCopyAsync([main.Root], Ct).GetAwaiter().GetResult();
+                Assert.Equal(1, main.Replica.PruneOwnChanges().Removed);
+            },
+        };
+        var oneDrive = @"C:\Users\me\OneDrive";
+        await JoinedLibrary.PrepareAsync(paths, Folder, new SyncPaths([(oneDrive, "{OneDrive}")]), "Kitchen", progress: said, ct: Ct);
+        JoinedLibrary.ApplyPending(paths);
+
+        var kitchen = NewComputer(oneDrive, database: paths.Database);
+        Assert.Equal(4, kitchen.Media.Get(a.Id)!.Rating);
+        Assert.Contains("A newer full copy of the library came meanwhile: starting again from it…", said.Lines);
+        Assert.Equal(new[] { kitchen.Id, main.Id }.Order(StringComparer.Ordinal), Folder.ComputerIds().Order(StringComparer.Ordinal)); // one kitchen PC
     }
 
     // ---------- Indexing ----------
@@ -941,7 +1000,13 @@ public sealed class SyncTests : IDisposable
     private sealed class Said : IProgress<string>
     {
         public List<string> Lines { get; } = [];
-        public void Report(string value) { lock (Lines) Lines.Add(value); }
+        /// <summary>Runs as each line is said, before the work goes on.</summary>
+        public Action<string>? Heard { get; init; }
+        public void Report(string value)
+        {
+            lock (Lines) Lines.Add(value);
+            Heard?.Invoke(value);
+        }
     }
 
     [Fact]

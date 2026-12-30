@@ -37,32 +37,45 @@ public static class JoinedLibrary
         var manifest = SyncReplica.LatestCopy(folder)
             ?? throw new InvalidDataException("This folder has no full copy of a library yet. If another computer is sharing to it, wait until OneDrive brings it here.");
         var temp = Path.Combine(paths.Root, "gallery.joining.db");
-        DeleteDatabase(temp);
-        var target = new GalleryDatabase(temp) { Paths = syncPaths };
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            target.Migrate();
-            var roots = await Task.Run(() => SyncReplica.Join(manifest, folder, target, name, computer,
-                (read, of) => progress?.Report($"Reading the full copy of the library, {read * 100 / Math.Max(1, of)}% (OneDrive downloads it as it goes)…")), ct);
-            var since = ChangeFilesSince(folder, manifest);
-            var replica = new SyncReplica(target, folder)
-            {
-                FileTakenIn = n => progress?.Report($"Taking in the changes made since the copy: {n:N0} of {since:N0} files…"),
-            };
-            if (since > 0) progress?.Report($"Taking in the changes made since the copy: 0 of {since:N0} files…");
-            await replica.SyncAsync(ct); // what changed since the copy was made
-            using (var db = target.Open()) db.Execute("PRAGMA wal_checkpoint(TRUNCATE)");
-            target.CloseConnections(); // so the file can be moved
-            DeleteDatabase(Joined(paths));
-            File.Move(temp, Joined(paths));
-            File.WriteAllText(Note(paths), JsonSerializer.Serialize(new Pending { Folder = folder.Root, Roots = roots }));
-            return roots;
-        }
-        catch
-        {
-            target.CloseConnections();
             DeleteDatabase(temp);
-            throw;
+            var target = new GalleryDatabase(temp) { Paths = syncPaths };
+            try
+            {
+                target.Migrate();
+                var roots = await Task.Run(() => SyncReplica.Join(manifest, folder, target, name, computer,
+                    (read, of) => progress?.Report($"Reading the full copy of the library, {read * 100 / Math.Max(1, of)}% (OneDrive downloads it as it goes)…")), ct);
+                var since = ChangeFilesSince(folder, manifest);
+                var replica = new SyncReplica(target, folder)
+                {
+                    FileTakenIn = n => progress?.Report($"Taking in the changes made since the copy: {n:N0} of {since:N0} files…"),
+                };
+                if (since > 0) progress?.Report($"Taking in the changes made since the copy: 0 of {since:N0} files…");
+                await replica.SyncAsync(ct); // what changed since the copy was made
+                // A newer copy came meanwhile, and the change files it has may have gone with it (nothing waits for a
+                // computer still joining): from that one.
+                if (attempt < 3 && SyncReplica.LatestCopy(folder) is { } newer && newer != manifest)
+                {
+                    computer ??= replica.Id; // the same computer again, not one more in the folder
+                    target.CloseConnections();
+                    manifest = newer;
+                    progress?.Report("A newer full copy of the library came meanwhile: starting again from it…");
+                    continue;
+                }
+                using (var db = target.Open()) db.Execute("PRAGMA wal_checkpoint(TRUNCATE)");
+                target.CloseConnections(); // so the file can be moved
+                DeleteDatabase(Joined(paths));
+                File.Move(temp, Joined(paths));
+                File.WriteAllText(Note(paths), JsonSerializer.Serialize(new Pending { Folder = folder.Root, Roots = roots }));
+                return roots;
+            }
+            catch
+            {
+                target.CloseConnections();
+                DeleteDatabase(temp);
+                throw;
+            }
         }
     }
 

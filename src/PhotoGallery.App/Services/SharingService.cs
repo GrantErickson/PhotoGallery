@@ -153,9 +153,11 @@ public sealed class SharingService(AppServices services)
         while (true)
         {
             await _wake.WaitAsync(Quiet);
+            var tidy = _tidyNow; // asked in Settings: first in step, so the copy has everything
+            _tidyNow = false;
             try
             {
-                if (_arrived || OwnChangesReady() || DateTime.UtcNow - _lastSync >= AtMost)
+                if (tidy || _arrived || OwnChangesReady() || DateTime.UtcNow - _lastSync >= AtMost)
                 {
                     _arrived = false;
                     await SyncOnceAsync();
@@ -167,11 +169,16 @@ public sealed class SharingService(AppServices services)
                     _lastPack = packed >= PacksAtATime * ThumbPacks.PackSize ? DateTime.MinValue : DateTime.UtcNow;
                     if (packed > 0) Log.Info($"Sharing: {packed:N0} thumbnails packed for the other computers");
                 }
-                if (_inCharge && !IsCopying && DateTime.UtcNow - _lastCopyCheck >= TimeSpan.FromHours(1))
+                if (_inCharge && !IsCopying && (tidy || DateTime.UtcNow - _lastCopyCheck >= TimeSpan.FromHours(1)))
                 {
                     _lastCopyCheck = DateTime.UtcNow;
                     var folder = _replica!.Folder;
-                    if (SyncReplica.LatestCopyMade(folder) is not { } made || DateTimeOffset.UtcNow - made >= CopyEvery)
+                    if (tidy)
+                    {
+                        Log.Info("Sharing: tidying up the shared folder, asked in Settings");
+                        await WriteCopyAsync();
+                    }
+                    else if (SyncReplica.LatestCopyMade(folder) is not { } made || DateTimeOffset.UtcNow - made >= CopyEvery)
                         await WriteCopyAsync();
                     else if (SyncReplica.ChangeBytesSinceLatestCopy(folder) is var since and >= CopyAfterBytes)
                     {
@@ -179,12 +186,11 @@ public sealed class SharingService(AppServices services)
                         await WriteCopyAsync();
                     }
                 }
-                if (DateTime.UtcNow - _lastPrune >= TimeSpan.FromDays(1))
+                // Hourly: change files go as soon as the copy has them and every computer has taken them in.
+                if (tidy || DateTime.UtcNow - _lastPrune >= TimeSpan.FromHours(1))
                 {
                     _lastPrune = DateTime.UtcNow;
-                    var pruned = _replica!.PruneOwnChanges();
-                    if (_inCharge) SyncReplica.PruneCopies(_replica.Folder);
-                    if (pruned > 0) Log.Info($"Sharing: {pruned:N0} change files a full copy has were let go");
+                    Prune(tidy);
                 }
             }
             catch (Exception e) when (e is not OutOfMemoryException) // the loop goes on whatever happened
@@ -193,7 +199,50 @@ public sealed class SharingService(AppServices services)
                 SetProblem($"Keeping the library in step failed: {e.Message}");
                 _lastSync = DateTime.UtcNow; // not again at once
             }
+            finally
+            {
+                if (tidy)
+                {
+                    IsTidying = false;
+                    StateChanged?.Invoke();
+                }
+            }
         }
+    }
+
+    private void Prune(bool asked)
+    {
+        var pruned = _replica!.PruneOwnChanges();
+        if (_inCharge) SyncReplica.PruneCopies(_replica.Folder);
+        if (pruned.Removed > 0) Log.Info($"Sharing: {pruned.Removed:N0} change files ({pruned.Bytes / 1048576.0:N1} MB) a full copy has were let go");
+        if (!asked && TidyStatus is null) return; // Settings only says once a tidy-up was asked for
+        var said = pruned.Removed > 0
+            ? $"Tidied up at {DateTime.Now:t}: {pruned.Removed:N0} change files ({pruned.Bytes / 1048576.0:N0} MB) the full copy has were let go."
+            : $"Tidied up at {DateTime.Now:t}: no change files to let go.";
+        if (pruned.Waiting > 0)
+            said += $" {pruned.Waiting:N0} more go once {string.Join(" and ", pruned.WaitingFor)} {(pruned.WaitingFor.Count == 1 ? "has" : "have")} taken them in.";
+        TidyStatus = said;
+        StateChanged?.Invoke();
+    }
+
+    private volatile bool _tidyNow;
+
+    /// <summary>A tidy-up asked for in Settings is under way.</summary>
+    public bool IsTidying { get; private set; }
+
+    /// <summary>What the last tidy-up did, for Settings; null until one is asked for.</summary>
+    public string? TidyStatus { get; private set; }
+
+    /// <summary>
+    /// Asked in Settings, on the computer in charge: writes a full copy now, then lets go of the change files it has that
+    /// every computer has taken in (and copies beyond the last few). Those still to be taken in go within the hour once they are.
+    /// </summary>
+    public void TidyNow()
+    {
+        IsTidying = true;
+        _tidyNow = true;
+        _wake.Release();
+        StateChanged?.Invoke();
     }
 
     /// <summary>

@@ -330,7 +330,11 @@ works out live in its own database.
 - **Built so OneDrive can't mix it up:**
   - each file in the folder has one writer and is never edited, so OneDrive never has two versions to choose between;
   - the computer in charge writes a full copy every week, or sooner once 50 MB of changes have come since the last
-    one (what a computer joining reads on top of it); the last four are kept, with a month of changes;
+    one (what a computer joining reads on top of it); the last four are kept, as restore points;
+  - each computer's change files go once a full copy has them and every other computer has taken them in, checked
+    hourly. A computer not heard from in 35 days doesn't hold them back;
+  - *Tidy up the shared folder*, in Settings on the computer in charge, writes a full copy now and lets go of the
+    change files it has. Settings says how many went, and which computer the rest are waiting for;
   - *Rebuild from the full copy*, in Settings, is for a computer that was away too long.
 - **Moving the folder:** close Photo Gallery on every computer, then move it in OneDrive. Each computer then says it
   can't find it: *Find the shared folder…*, in Settings, says where it is now. Until then that computer doesn't write

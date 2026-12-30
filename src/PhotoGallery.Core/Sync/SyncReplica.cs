@@ -22,7 +22,10 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
     /// <summary>Rows per read of the change log, and changes per transaction when merging.</summary>
     public int BatchSize { get; init; } = 2000;
 
-    /// <summary>How long a computer keeps its change files once a full copy has them (so the folder is a month of restore points).</summary>
+    /// <summary>
+    /// How long a computer not heard from holds back change files it hasn't read; one away longer rebuilds from a full
+    /// copy when it's back. (The last <see cref="CopiesKept"/> copies are the folder's restore points.)
+    /// </summary>
     public static TimeSpan KeepChanges { get; } = TimeSpan.FromDays(35);
 
     public LibraryFolder Folder => folder;

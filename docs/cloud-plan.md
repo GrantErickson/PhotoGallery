@@ -73,8 +73,12 @@ place, by its one writer only.)
   It writes under a name readers ignore, then renames it. The last line gives the number of changes, so a
   half-downloaded file is left for later.
 - Change files over 1 MB (a big indexing run) are gzip-compressed; the rest stay plain text.
-- Each computer deletes its own change files once a full copy includes them and they're more than 35 days old. With
-  the copies and change files kept for a month, the files are a restore point for any moment in that month.
+- Each computer deletes its own change files once a full copy includes them and every other computer heard from in
+  the last 35 days has read them; one away longer rebuilds from a copy. The four kept copies are the restore points.
+  (Until 2026-12-30 change files were kept 35 days as restore points for any moment; nothing used them, and a loop
+  that wrote 600 files overnight made the folder hard to keep tidy.) *Tidy up the shared folder*, in Settings on the
+  computer in charge, writes a copy and deletes at once. A computer still joining isn't known yet, so it can't hold
+  files back: if a newer copy appears while it joins, it starts again from that one, under the same id.
 - The computer in charge deletes pieces no kept copy lists any more.
 - A few hundred to a couple of thousand files in all. Microsoft has suggested no more than 300,000 items for the
   OneDrive sync app, and the photos and videos already come to about 260,000, so one file per change was ruled out.

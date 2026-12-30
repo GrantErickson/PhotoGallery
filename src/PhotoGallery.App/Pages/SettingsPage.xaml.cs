@@ -202,11 +202,13 @@ public sealed partial class SettingsPage : Page
         ShareFindButton.Visibility = Show(missing && !pending);
         ShareRestartButton.Visibility = Show(pending);
         ShareSyncButton.Visibility = Show(shared && !pending);
+        ShareTidyButton.Visibility = Show(shared && !pending && sharing.InCharge);
         ShareTakeChargeButton.Visibility = Show(shared && !pending && !sharing.InCharge);
         ShareRebuildButton.Visibility = Show(shared && !pending && sharing.NeedsRebuild);
         var joining = sharing.IsJoining; // started here or on a page since left
-        foreach (var button in new[] { ShareStartButton, ShareJoinButton, ShareFindButton, ShareSyncButton, ShareTakeChargeButton, ShareRebuildButton })
+        foreach (var button in new[] { ShareStartButton, ShareJoinButton, ShareFindButton, ShareSyncButton, ShareTidyButton, ShareTakeChargeButton, ShareRebuildButton })
             button.IsEnabled = !_sharingBusy && !joining && services.OwnsBackgroundWork;
+        ShareTidyButton.IsEnabled &= !sharing.IsTidying && !sharing.IsCopying;
         if (_sharingBusy) return; // the work in progress says what it's doing
         if (joining)
         {
@@ -236,8 +238,10 @@ public sealed partial class SettingsPage : Page
             $"Shared through {sharing.Folder!.Root}. " + (sharing.InCharge ? "This computer is in charge." : $"{computers.FirstOrDefault(c => c.Id == inCharge)?.Name ?? "Another computer"} is in charge."),
         };
         if (sharing.LastSynced is { } synced) lines.Add($"Last in step with the others at {synced:t}.");
-        if (sharing.IsCopying) lines.Add("Writing this week's full copy of the library…");
+        if (sharing.IsCopying) lines.Add("Writing a full copy of the library…");
+        else if (sharing.IsTidying) lines.Add("Tidying up the shared folder…");
         else if (Core.Sync.SyncReplica.LatestCopyMade(sharing.Folder) is { } made) lines.Add($"Newest full copy: {made.ToLocalTime():g}.");
+        if (sharing.TidyStatus is { } tidied && !sharing.IsTidying) lines.Add(tidied);
         if (sharing.Problem is { } problem) lines.Add(problem);
         SharingStatusText.Text = string.Join(" ", lines);
         SharingComputersText.Text = string.Join("\n", computers.Select(c =>
@@ -324,6 +328,12 @@ public sealed partial class SettingsPage : Page
     {
         App.Services.Sharing.Nudge();
         SharingStatusText.Text = "Getting in step with the other computers…";
+    }
+
+    private void OnShareTidy(object sender, RoutedEventArgs e)
+    {
+        App.Services.Sharing.TidyNow();
+        RefreshSharing();
     }
 
     private async void OnShareTakeCharge(object sender, RoutedEventArgs e)
