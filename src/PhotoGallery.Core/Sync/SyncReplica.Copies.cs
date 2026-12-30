@@ -207,11 +207,10 @@ public sealed partial class SyncReplica
             _done = true;
             var name = $"{table}-{Convert.ToHexStringLower(_hash.GetHashAndReset())[..16]}.jsonl.gz";
             var final = Path.Combine(_folder, name);
-            if (File.Exists(final))
-            {
-                File.Delete(_temp);
-                File.SetLastWriteTimeUtc(final, DateTime.UtcNow); // in use again: not one to let go
-            }
+            // One already there is the same content: left as it is, since touching it would have OneDrive upload it again
+            // (and every computer download it again). The new copy lists it, so pruning keeps it: only the computer in
+            // charge writes and prunes copies, one after the other.
+            if (File.Exists(final)) File.Delete(_temp);
             else File.Move(_temp, final);
             return name;
         }

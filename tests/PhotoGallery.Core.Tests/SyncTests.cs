@@ -695,9 +695,12 @@ public sealed class SyncTests : IDisposable
     {
         var (main, _, a, _) = await TwoComputersAsync();
         var first = SyncReplica.ReadManifest(SyncReplica.LatestCopy(Folder)!);
-        await Task.Delay(5, Ct);
+        var written = first.Pieces.ToDictionary(p => p.File, p => File.GetLastWriteTimeUtc(Path.Combine(Folder.Copies, p.File)));
+        await Task.Delay(20, Ct);
         var second = SyncReplica.ReadManifest(await main.Replica.WriteCopyAsync([main.Root], Ct));
         Assert.Equal(first.Pieces.Select(p => p.File), second.Pieces.Select(p => p.File)); // nothing changed
+        foreach (var (file, time) in written) // and nothing touched: OneDrive would upload it all again
+            Assert.Equal(time, File.GetLastWriteTimeUtc(Path.Combine(Folder.Copies, file)));
 
         main.Collections.AddTag([a.Id], "Beach");
         await Task.Delay(5, Ct);
