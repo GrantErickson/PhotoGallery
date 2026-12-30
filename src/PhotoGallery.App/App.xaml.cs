@@ -80,8 +80,33 @@ public partial class App : Application
         };
 
         Task signIn = _services.OneDrive.TrySignInSilentAsync();
-        if (_services.BackgroundWork.TryTake()) _ = StartBackgroundWorkAsync(_services, signIn, settle: TimeSpan.FromMinutes(1));
-        else _ = TakeOverBackgroundWorkAsync(_services, signIn);
+        if (!_services.BackgroundWork.TryTake()) _ = TakeOverBackgroundWorkAsync(_services, signIn);
+        else if (_services.Sharing.OfferToJoin() is { } offer) _ = OfferToJoinAsync(_services, offer, signIn);
+        else _ = StartBackgroundWorkAsync(_services, signIn, settle: TimeSpan.FromMinutes(1));
+    }
+
+    /// <summary>
+    /// A new computer, with a library shared in OneDrive: asks whether to join it before anything is indexed here (the
+    /// library brings its photo folders with it). Joined, it starts again to use it; otherwise it starts its own.
+    /// </summary>
+    private static async Task OfferToJoinAsync(AppServices services, Services.SharingService.JoinOffer offer, Task signIn)
+    {
+        if (_window is { } window && await window.AskToJoinAsync(offer))
+        {
+            try
+            {
+                await services.Sharing.JoinAsync(offer.Folder);
+                services.SaveSettings();
+                Microsoft.Windows.AppLifecycle.AppInstance.Restart(PhotoGallery.Core.AppPaths.RestartArguments);
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
+                                          or System.Text.Json.JsonException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                _window?.ShowStatus($"Joining the shared library didn't work: {e.Message}", sticky: true);
+            }
+        }
+        await StartBackgroundWorkAsync(services, signIn, settle: TimeSpan.FromMinutes(1));
     }
 
     /// <summary>What to say when albums came from OneDrive or were deleted there (null: only photos in them changed).</summary>

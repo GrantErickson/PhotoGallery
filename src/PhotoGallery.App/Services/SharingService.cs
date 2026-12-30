@@ -16,6 +16,11 @@ public sealed class SharingService(AppServices services)
 {
     /// <summary>A full copy is written when the newest is this old (by the computer in charge).</summary>
     public static readonly TimeSpan CopyEvery = TimeSpan.FromDays(7);
+    /// <summary>
+    /// ...or sooner, once the change files since it come to this much: a computer joining reads them all on top of the
+    /// copy (a big indexing pass can write hundreds of megabytes in a day).
+    /// </summary>
+    public const long CopyAfterBytes = 50L * 1024 * 1024;
     private static readonly TimeSpan Quiet = TimeSpan.FromSeconds(5), AtMost = TimeSpan.FromMinutes(1), PackEvery = TimeSpan.FromMinutes(10);
     private const int PacksAtATime = 5;
 
@@ -165,7 +170,14 @@ public sealed class SharingService(AppServices services)
                 if (_inCharge && !IsCopying && DateTime.UtcNow - _lastCopyCheck >= TimeSpan.FromHours(1))
                 {
                     _lastCopyCheck = DateTime.UtcNow;
-                    if (SyncReplica.LatestCopyMade(_replica!.Folder) is not { } made || DateTimeOffset.UtcNow - made >= CopyEvery) await WriteCopyAsync();
+                    var folder = _replica!.Folder;
+                    if (SyncReplica.LatestCopyMade(folder) is not { } made || DateTimeOffset.UtcNow - made >= CopyEvery)
+                        await WriteCopyAsync();
+                    else if (SyncReplica.ChangeBytesSinceLatestCopy(folder) is var since and >= CopyAfterBytes)
+                    {
+                        Log.Info($"Sharing: {since / 1048576.0:N0} MB of changes since the last full copy: writing a new one");
+                        await WriteCopyAsync();
+                    }
                 }
                 if (DateTime.UtcNow - _lastPrune >= TimeSpan.FromDays(1))
                 {
@@ -337,11 +349,81 @@ public sealed class SharingService(AppServices services)
         var folder = new LibraryFolder(path);
         if (SyncReplica.LatestCopy(folder) is null)
             throw new InvalidOperationException("That folder has no shared library in it yet. If another computer is sharing to it, wait until OneDrive brings the files here.");
-        CloudFiles.Pin(path);
-        progress?.Report("Reading the library (a couple of minutes for a big one)…");
-        var computer = rebuild ? _replica?.Id : null;
-        await Task.Run(() => JoinedLibrary.PrepareAsync(services.Paths, folder, services.Database.Paths, computer: computer));
-        Log.Info($"Sharing: joined the library shared in {path}; it's used from the next start");
+        if (Interlocked.Exchange(ref _joining, 1) == 1) throw new InvalidOperationException("This computer is joining the library already.");
+        void Say(string text)
+        {
+            JoinStatus = text;
+            progress?.Report(text);
+            StateChanged?.Invoke();
+        }
+        // The library is replaced at the next start, thumbnails and all: nothing to index or build meanwhile, and the
+        // download goes faster without.
+        using var pause = services.Indexing.Pause();
+        try
+        {
+            Problem = null;
+            Say("Starting to read the library…");
+            var computer = rebuild ? _replica?.Id : null;
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            await Task.Run(() => JoinedLibrary.PrepareAsync(services.Paths, folder, services.Database.Paths, computer: computer,
+                progress: new Reporter(Say)));
+            // Only now, so OneDrive downloads what the join reads first: the thumbnails (gigabytes) follow from here.
+            CloudFiles.Pin(path);
+            Log.Info($"Sharing: joined the library shared in {path} in {clock.Elapsed.TotalSeconds:N0} s; it's used from the next start");
+        }
+        catch (Exception e)
+        {
+            Log.Error($"Sharing: joining the library shared in {path} failed", e);
+            Problem = $"Joining didn't work: {e.Message}";
+            throw;
+        }
+        finally
+        {
+            JoinStatus = null;
+            Volatile.Write(ref _joining, 0);
+            StateChanged?.Invoke();
+        }
+    }
+
+    private int _joining;
+    /// <summary>A join is being got ready (here, whichever page started it): what it's doing, in words.</summary>
+    public bool IsJoining => Volatile.Read(ref _joining) == 1;
+    public string? JoinStatus { get; private set; }
+
+    /// <summary>Reports at once, on whatever thread: the page shows <see cref="JoinStatus"/> on its own thread.</summary>
+    private sealed class Reporter(Action<string> report) : IProgress<string>
+    {
+        public void Report(string value) => report(value);
+    }
+
+    /// <summary>What joining does, for the question before it.</summary>
+    public const string JoinExplanation =
+        "This computer's library is replaced by the shared one, with its photo folders (in this computer's OneDrive), ratings, tags, " +
+        "albums, people and thumbnails, so there's nothing to choose or index first. What was changed only on this computer isn't " +
+        "carried over (its database is kept, renamed, beside the new one).\n\n" +
+        "Getting it ready takes a few minutes while OneDrive downloads it; Settings shows how far it is. Then Photo Gallery starts " +
+        "again to use it.";
+    // (At a first start it starts again by itself; from Settings, with Restart now, so nothing open is cut short.)
+
+    /// <summary>A library shared in OneDrive that a new computer (nothing indexed, not shared) could join instead of starting its own.</summary>
+    public sealed record JoinOffer(string Folder, string From);
+
+    public JoinOffer? OfferToJoin()
+    {
+        if (_replica is not null || FolderMissing || JoinedLibrary.IsPending(services.Paths) || services.Settings.RemoteOpenAtStart) return null;
+        using (var db = services.Database.Open())
+            if (SyncSchema.IsEnabled(db) || db.ExecuteScalar<long>("SELECT EXISTS (SELECT 1 FROM Media)") == 1) return null;
+        var folder = new LibraryFolder(SuggestedFolder());
+        try
+        {
+            if (SyncReplica.LatestCopy(folder) is not { } copy) return null;
+            var by = SyncReplica.ReadManifest(copy).By;
+            return new JoinOffer(folder.Root, folder.ReadComputer(by)?.Name ?? "another computer");
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
+        {
+            return null;
+        }
     }
 
     /// <summary>Why this computer can't be the one in charge, or null if it can.</summary>

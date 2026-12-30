@@ -204,9 +204,16 @@ public sealed partial class SettingsPage : Page
         ShareSyncButton.Visibility = Show(shared && !pending);
         ShareTakeChargeButton.Visibility = Show(shared && !pending && !sharing.InCharge);
         ShareRebuildButton.Visibility = Show(shared && !pending && sharing.NeedsRebuild);
+        var joining = sharing.IsJoining; // started here or on a page since left
         foreach (var button in new[] { ShareStartButton, ShareJoinButton, ShareFindButton, ShareSyncButton, ShareTakeChargeButton, ShareRebuildButton })
-            button.IsEnabled = !_sharingBusy && services.OwnsBackgroundWork;
+            button.IsEnabled = !_sharingBusy && !joining && services.OwnsBackgroundWork;
         if (_sharingBusy) return; // the work in progress says what it's doing
+        if (joining)
+        {
+            SharingStatusText.Text = sharing.JoinStatus ?? "Joining the shared library…";
+            SharingComputersText.Visibility = Visibility.Collapsed;
+            return;
+        }
 
         if (pending)
         {
@@ -290,12 +297,12 @@ public sealed partial class SettingsPage : Page
     private async void OnShareJoin(object sender, RoutedEventArgs e)
     {
         if (await AskForSharedFolderAsync("Join a shared library", "Next") is not { } path) return;
-        if (!await Dialogs.ConfirmAsync(XamlRoot, "Join the shared library?",
-                "This computer's library is replaced by the shared one, with the photos, ratings, tags, albums and people from your other computers. " +
-                "What was changed only on this computer isn't carried over (its database is kept, renamed, beside the new one). " +
-                "Photo Gallery restarts to start using it.", "Join"))
+        if (!await Dialogs.ConfirmAsync(XamlRoot, "Join the shared library?", Services.SharingService.JoinExplanation, "Join"))
             return;
         await SharingStepAsync(progress => App.Services.Sharing.JoinAsync(path, progress: progress));
+        // Said wherever the user went meanwhile.
+        if (Core.Sync.JoinedLibrary.IsPending(App.Services.Paths))
+            App.MainWindow.ShowStatus("The shared library is ready on this computer. Settings › Restart now starts using it.", sticky: true);
     }
 
     private async void OnShareFind(object sender, RoutedEventArgs e)

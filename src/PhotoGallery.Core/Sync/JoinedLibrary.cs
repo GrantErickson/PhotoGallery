@@ -29,10 +29,10 @@ public static class JoinedLibrary
     /// <summary>
     /// Makes this computer's copy of the library in <paramref name="folder"/>, to be used from the next start. A
     /// computer being rebuilt (away too long) passes its own id as <paramref name="computer"/>. Returns the library's
-    /// folders on this computer.
+    /// folders on this computer. <paramref name="progress"/> hears how far it is, in words.
     /// </summary>
     public static async Task<List<string>> PrepareAsync(AppPaths paths, LibraryFolder folder, SyncPaths syncPaths, string? name = null,
-        string? computer = null, CancellationToken ct = default)
+        string? computer = null, IProgress<string>? progress = null, CancellationToken ct = default)
     {
         var manifest = SyncReplica.LatestCopy(folder)
             ?? throw new InvalidDataException("This folder has no full copy of a library yet. If another computer is sharing to it, wait until OneDrive brings it here.");
@@ -42,8 +42,15 @@ public static class JoinedLibrary
         try
         {
             target.Migrate();
-            var roots = await Task.Run(() => SyncReplica.Join(manifest, folder, target, name, computer), ct);
-            await new SyncReplica(target, folder).SyncAsync(ct); // what changed since the copy was made
+            var roots = await Task.Run(() => SyncReplica.Join(manifest, folder, target, name, computer,
+                (read, of) => progress?.Report($"Reading the full copy of the library, {read * 100 / Math.Max(1, of)}% (OneDrive downloads it as it goes)…")), ct);
+            var since = ChangeFilesSince(folder, manifest);
+            var replica = new SyncReplica(target, folder)
+            {
+                FileTakenIn = n => progress?.Report($"Taking in the changes made since the copy: {n:N0} of {since:N0} files…"),
+            };
+            if (since > 0) progress?.Report($"Taking in the changes made since the copy: 0 of {since:N0} files…");
+            await replica.SyncAsync(ct); // what changed since the copy was made
             using (var db = target.Open()) db.Execute("PRAGMA wal_checkpoint(TRUNCATE)");
             target.CloseConnections(); // so the file can be moved
             DeleteDatabase(Joined(paths));
@@ -57,6 +64,13 @@ public static class JoinedLibrary
             DeleteDatabase(temp);
             throw;
         }
+    }
+
+    /// <summary>How many change files there are to take in on top of the copy <paramref name="manifestPath"/>.</summary>
+    private static int ChangeFilesSince(LibraryFolder folder, string manifestPath)
+    {
+        var includes = SyncReplica.ReadManifest(manifestPath).Includes;
+        return folder.ComputerIds().Sum(c => folder.ChangeFileNumbers(c).Count(n => n > includes.GetValueOrDefault(c)));
     }
 
     /// <summary>Takes back a joined library that hasn't taken the old one's place yet.</summary>

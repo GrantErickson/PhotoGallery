@@ -402,6 +402,38 @@ public sealed partial class MainWindow : Window
 
     public IntPtr Handle => WinRT.Interop.WindowNative.GetWindowHandle(this);
 
+    /// <summary>A new computer's first start: join the library shared in OneDrive instead of starting one here? Joining shows Settings.</summary>
+    public async Task<bool> AskToJoinAsync(Services.SharingService.JoinOffer offer)
+    {
+        if (!Root.IsLoaded)
+        {
+            var loaded = new TaskCompletionSource();
+            Root.Loaded += (_, _) => loaded.TrySetResult();
+            if (!Root.IsLoaded) await loaded.Task;
+        }
+        var dialog = new ContentDialog
+        {
+            XamlRoot = Root.XamlRoot,
+            Title = $"Join the library shared from {offer.From}?",
+            Content = new ScrollViewer
+            {
+                Content = new TextBlock
+                {
+                    Text = $"Photo Gallery on {offer.From} shares its library through your OneDrive, in {offer.Folder}.\n\n" +
+                           Services.SharingService.JoinExplanation,
+                    TextWrapping = TextWrapping.Wrap,
+                    IsTextSelectionEnabled = true,
+                },
+            },
+            PrimaryButtonText = "Join",
+            CloseButtonText = "Start a new library here",
+            DefaultButton = ContentDialogButton.Primary,
+        };
+        if (await dialog.ShowAsync() != ContentDialogResult.Primary) return false;
+        Nav.SelectedItem = Nav.SettingsItem; // where the join says how far it is
+        return true;
+    }
+
     private static GalleryRequest TimelineRequest() => new("Photos", MediaFilter.Timeline, EmptyMessage:
         "No photos yet. The library is indexed in the background — add folders in Settings if this stays empty.", Section: "timeline");
 

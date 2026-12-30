@@ -100,16 +100,36 @@ public sealed class IndexingService(AppServices services)
         return new Hold(this);
     }
 
+    /// <summary>
+    /// Like <see cref="HoldAsync"/> without waiting: no new runs and no thumbnail building until the result is disposed (a
+    /// run in progress finishes). For joining a shared library, which replaces this one.
+    /// </summary>
+    public IDisposable Pause()
+    {
+        lock (_gate) _holds++;
+        _warmCts.Cancel();
+        return new Hold(this);
+    }
+
+    private bool _warmWaiting; // a run ended during a hold: its thumbnails are built when the hold is let go
+
     private void Release()
     {
-        bool resume;
+        bool resume, warm;
         lock (_gate)
         {
             _holds--;
             resume = _holds == 0 && _pending;
             if (resume) _pending = false;
+            warm = _holds == 0 && !resume && _warmWaiting && !_looping;
+            if (warm)
+            {
+                _warmWaiting = false;
+                _warmCts = new CancellationTokenSource();
+            }
         }
         if (resume) RequestIndex();
+        if (warm) _ = Task.Run(() => WarmThumbnailsAsync(_warmCts.Token));
     }
 
     private sealed class Hold(IndexingService owner) : IDisposable
@@ -158,6 +178,11 @@ public sealed class IndexingService(AppServices services)
                 if (!_pending)
                 {
                     _looping = false;
+                    if (_holds > 0)
+                    {
+                        _warmWaiting = true;
+                        return;
+                    }
                     _warmCts = new CancellationTokenSource();
                     _ = Task.Run(() => WarmThumbnailsAsync(_warmCts.Token));
                     return;

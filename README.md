@@ -311,10 +311,13 @@ works out live in its own database.
   - it then writes a full copy of the library into the folder, about 280 MB for 250,000 photos;
   - in the background, it adds the thumbnails, about 6 GB;
   - OneDrive uploads it all, which takes a while on a home connection (6 GB is about 40 minutes at 20 Mbps up).
-- **Settings › Join a shared library…**, on each other computer, once OneDrive has brought the folder there:
-  - that computer's own library is replaced by the shared one (its database is kept, renamed);
-  - it restarts;
-  - joining takes about 2 minutes for a big library.
+- **On each other computer, joining.** Once OneDrive has brought the folder there, the first start asks *Join the
+  library shared from …?* before anything is indexed. On a computer that already has a library: **Settings › Join a
+  shared library…**.
+  - The library brings its photo folders with it, in that computer's own OneDrive: there's nothing to choose first.
+  - That computer's own library is replaced by the shared one (its database is kept, renamed).
+  - Settings shows how far it is, also after going elsewhere and back. Indexing and thumbnails wait meanwhile.
+  - It takes a few minutes for a big library, more while OneDrive downloads the full copy; then it starts again.
 - **One computer is in charge** of the jobs only one should do:
   - removing photos that are gone;
   - OneDrive's people and tags, and publishing;
@@ -324,7 +327,8 @@ works out live in its own database.
   ones it has. *Put this computer in charge*, in Settings, hands the job over.
 - **Built so OneDrive can't mix it up:**
   - each file in the folder has one writer and is never edited, so OneDrive never has two versions to choose between;
-  - the computer in charge writes a full copy every week, and the last four are kept, with a month of changes;
+  - the computer in charge writes a full copy every week, or sooner once 50 MB of changes have come since the last
+    one (what a computer joining reads on top of it); the last four are kept, with a month of changes;
   - *Rebuild from the full copy*, in Settings, is for a computer that was away too long.
 - **Moving the folder:** close Photo Gallery on every computer, then move it in OneDrive. Each computer then says it
   can't find it: *Find the shared folder…*, in Settings, says where it is now. Until then that computer doesn't write

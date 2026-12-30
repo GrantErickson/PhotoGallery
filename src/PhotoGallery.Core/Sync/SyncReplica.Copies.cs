@@ -246,6 +246,24 @@ public sealed partial class SyncReplica
         }
     }
 
+    /// <summary>
+    /// How big the change files written since the newest full copy are, all computers' together (all of them if there's
+    /// no copy): what a computer joining now reads on top of the copy.
+    /// </summary>
+    public static long ChangeBytesSinceLatestCopy(LibraryFolder folder)
+    {
+        var includes = LatestCopy(folder) is { } latest ? ReadManifest(latest).Includes : [];
+        long bytes = 0;
+        foreach (var computer in folder.ComputerIds())
+        {
+            var included = includes.GetValueOrDefault(computer);
+            foreach (var number in folder.ChangeFileNumbers(computer).Where(n => n > included))
+                if (folder.ChangeFile(computer, number) is { } path)
+                    try { bytes += new FileInfo(path).Length; } catch (IOException) { }
+        }
+        return bytes;
+    }
+
     public static CopyManifest ReadManifest(string path) =>
         JsonSerializer.Deserialize(File.ReadAllText(path), SyncJson.Default.CopyManifest) ?? throw new InvalidDataException($"{path} is empty");
 
@@ -288,8 +306,11 @@ public sealed partial class SyncReplica
     /// Makes <paramref name="target"/> (a new, migrated database) the library as a full copy has it, ready to take in the
     /// change files written since. A new computer gets a new id; one being rebuilt passes its own (<paramref name="computer"/>),
     /// and reads its own change files the copy didn't have. Returns the library's folders on this computer.
+    /// <paramref name="pieceRead"/> hears how many of the copy's pieces are read, of how many (on a computer joining, each
+    /// is downloaded by OneDrive as it's read).
     /// </summary>
-    public static List<string> Join(string manifestPath, LibraryFolder folder, GalleryDatabase target, string? name = null, string? computer = null)
+    public static List<string> Join(string manifestPath, LibraryFolder folder, GalleryDatabase target, string? name = null, string? computer = null,
+        Action<int, int>? pieceRead = null)
     {
         var manifest = ReadManifest(manifestPath);
         if (manifest.Format > LibraryFolder.Format) throw new InvalidDataException("The library was shared by a newer version of Photo Gallery: update this one first");
@@ -303,8 +324,10 @@ public sealed partial class SyncReplica
             db.Execute("INSERT INTO _SyncQuiet (X) VALUES (1)", transaction: tx);
             var tables = SyncSchema.Read(db, tx).ToDictionary(t => t.Name, StringComparer.Ordinal);
             var seen = manifest.Made.ToUnixTimeMilliseconds();
+            var piecesRead = 0;
             foreach (var piece in manifest.Pieces)
             {
+                pieceRead?.Invoke(piecesRead++, manifest.Pieces.Count);
                 var path = Path.Combine(folder.Copies, piece.File);
                 if (piece.Table == Tombstones)
                 {

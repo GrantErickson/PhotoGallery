@@ -934,6 +934,31 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(2, Scalar(main, "SELECT count(*) FROM Media"));
     }
 
+    /// <summary>Hears progress at once (Progress&lt;T&gt; would post it to the thread pool).</summary>
+    private sealed class Said : IProgress<string>
+    {
+        public List<string> Lines { get; } = [];
+        public void Report(string value) { lock (Lines) Lines.Add(value); }
+    }
+
+    [Fact]
+    public async Task What_a_computer_joining_would_read_on_top_of_the_copy_is_measured()
+    {
+        var (main, laptop, _, _) = await TwoComputersAsync();
+        Assert.Equal(0, SyncReplica.ChangeBytesSinceLatestCopy(Folder));
+        Add(main, @"2024\c.jpg");
+        await main.SyncAsync();
+        Add(laptop, @"2024\d.jpg");
+        await laptop.SyncAsync();
+        var both = SyncReplica.ChangeBytesSinceLatestCopy(Folder);
+        Assert.True(both > 0);
+        Assert.Equal(both, new[] { main, laptop }.Sum(c => Folder.ChangeFileNumbers(c.Id).Sum(n => new FileInfo(Folder.ChangeFile(c.Id, n)!).Length)));
+
+        await main.SyncAsync(); // the laptop's file taken in, so the next copy has it
+        await main.Replica.WriteCopyAsync([main.Root], Ct);
+        Assert.Equal(0, SyncReplica.ChangeBytesSinceLatestCopy(Folder));
+    }
+
     [Fact]
     public async Task Working_out_Live_Photos_again_sends_only_what_changed()
     {
@@ -981,8 +1006,11 @@ public sealed class SyncTests : IDisposable
         File.WriteAllText(Path.Combine(paths.Thumbnails, "01", "1.jpg"), "made under the old ids");
 
         var oneDrive = @"C:\Users\me\OneDrive";
-        var roots = await JoinedLibrary.PrepareAsync(paths, Folder, new SyncPaths([(oneDrive, "{OneDrive}")]), "Kitchen", ct: Ct);
+        var said = new Said();
+        var roots = await JoinedLibrary.PrepareAsync(paths, Folder, new SyncPaths([(oneDrive, "{OneDrive}")]), "Kitchen", progress: said, ct: Ct);
         Assert.Equal([Path.Combine(oneDrive, "Pictures")], roots);
+        Assert.Contains(said.Lines, l => l.StartsWith("Reading the full copy of the library, 0%", StringComparison.Ordinal));
+        Assert.Equal("Taking in the changes made since the copy: 1 of 1 files…", said.Lines[^1]); // how far it is, to the end
         Assert.True(JoinedLibrary.IsPending(paths));
         Assert.Equal(1, Scalar(before, "SELECT count(*) FROM Media")); // the app goes on with the old one until it starts again
         before.Database.CloseConnections();

@@ -30,6 +30,9 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
     /// <summary>For tests: runs after this computer's changes are written and before the others' are read.</summary>
     internal Action? BeforeReading { get; set; }
 
+    /// <summary>Hears each change file taken in from the other computers, with how many have been so far in this sync.</summary>
+    public Action<int>? FileTakenIn { get; set; }
+
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DateTimeOffset _computerWritten;
 
@@ -434,6 +437,7 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
                 Apply(content.Lines, computer, position + 1, result);
                 position++;
                 result.FilesRead++;
+                FileTakenIn?.Invoke(result.FilesRead);
             }
         }
     }
