@@ -59,44 +59,76 @@ internal static class Program
                 Tell($"Photo Gallery is still on its way to this computer through OneDrive ({missing} isn't here yet). Try again in a few minutes.");
                 return 1;
             }
-            if (Update(release) is { } failed)
+
+            var changed = release.Files.Where(f => !f.Matches(Path.Combine(Local, f.Path))).ToList();
+            var coming = changed.Where(f => OnlineOnly(Source(f))).ToList();
+            if (coming.Count > 0)
             {
-                if (haveCopy) return Start(args);
-                Tell($"Photo Gallery couldn't be copied to this computer: {failed.Message}");
-                return 1;
+                KeepDownloaded(coming);
+                if (haveCopy)
+                {
+                    // OneDrive is downloading the update: the copy from before, this time.
+                    Log($"{release.Build}: OneDrive hasn't downloaded {coming.Count} of its files yet ({MB(coming.Sum(f => f.Size))}); starting {mine!.Build} meanwhile.");
+                    return Start(args);
+                }
             }
-            return Start(args);
+            Log($"Copying {release.Build} to this computer: {changed.Count} files ({MB(changed.Sum(f => f.Size))}), {coming.Count} of them not downloaded yet.");
+            switch (Update(release, changed, coming))
+            {
+                case null:
+                    Log($"{release.Build} is ready.");
+                    return Start(args);
+                case OperationCanceledException:
+                    Log("Stopped from its window.");
+                    return haveCopy ? Start(args) : 1;
+                case var failed:
+                    Log($"Couldn't copy {release.Build}: {failed}");
+                    if (haveCopy) return Start(args);
+                    Tell(failed is DownloadException download
+                        ? $"OneDrive couldn't download {download.File}, part of Photo Gallery, to this computer ({download.InnerException!.Message}).\n\n" +
+                          "Check that OneDrive is running, signed in and not paused, and that the Photo Gallery folder shows green ticks, then start Photo Gallery again."
+                        : $"Photo Gallery couldn't be copied to this computer: {failed.Message}\n\nThe details are in {LogFile}.");
+                    return 1;
+            }
         }
         catch (Exception e)
         {
+            Log($"Couldn't start: {e}");
             Tell($"Photo Gallery couldn't start: {e.Message}");
             return 1;
         }
     }
 
+    private static string Source(ReleaseFile.Entry file) => Path.Combine(Release, file.Path);
+
     /// <summary>
-    /// Copies what changed into a folder beside this computer's copy (the slow part, as OneDrive may download it), then
-    /// moves it all into place and drops what the release no longer has. Until the end, the copy from before is intact.
+    /// Copies what changed into a folder beside this computer's copy, then moves it all into place and drops what the
+    /// release no longer has. Until the end, the copy from before is intact. First it waits for OneDrive to download the
+    /// files <paramref name="coming"/>, as copying a file that isn't downloaded yet would have it download right then, and
+    /// that can fail while OneDrive is busy. Closing the window stops it (an <see cref="OperationCanceledException"/>).
     /// </summary>
-    private static Exception? Update(ReleaseFile release)
+    private static Exception? Update(ReleaseFile release, List<ReleaseFile.Entry> changed, List<ReleaseFile.Entry> coming)
     {
-        var changed = release.Files.Where(f => !f.Matches(Path.Combine(Local, f.Path))).ToList();
         var total = changed.Sum(f => f.Size);
         Exception? failed = null;
-        using var window = new ProgressWindow(release.Build, total);
+        using var window = new ProgressWindow();
         var worker = new Thread(() =>
         {
             try
             {
+                if (coming.Count > 0) Download(coming, window);
+
                 if (Directory.Exists(Staging)) Directory.Delete(Staging, recursive: true);
                 long done = 0;
                 foreach (var file in changed)
                 {
+                    window.ThrowIfStopped();
                     var staged = Path.Combine(Staging, file.Path);
                     Directory.CreateDirectory(Path.GetDirectoryName(staged)!);
-                    File.Copy(Path.Combine(Release, file.Path), staged, overwrite: true);
+                    Copy(file, staged, window);
                     File.SetLastWriteTimeUtc(staged, new DateTime(file.Modified, DateTimeKind.Utc));
-                    window.Report(done += file.Size);
+                    done += file.Size;
+                    window.Report($"Copying Photo Gallery {release.Build} to this computer: {done / 1048576:N0} of {total / 1048576:N0} MB", done, total);
                 }
 
                 Directory.CreateDirectory(Local);
@@ -127,6 +159,153 @@ internal static class Program
         worker.Join();
         return failed;
     }
+
+    /// <summary>How long OneDrive may go without bringing one of the files before it's asked for one itself.</summary>
+    private static readonly TimeSpan Stalled = TimeSpan.FromSeconds(20);
+
+    /// <summary>
+    /// Waits for OneDrive to download the files (each is set to "Always keep on this device"). If none arrives for a while,
+    /// asks for them one after another, as opening each would. When that fails (OneDrive closed, paused or busy), the
+    /// window says so, and it goes back to waiting, until the window is closed.
+    /// </summary>
+    private static void Download(List<ReleaseFile.Entry> coming, ProgressWindow window)
+    {
+        var total = coming.Sum(f => f.Size);
+        var waiting = new List<ReleaseFile.Entry>(coming);
+        var started = DateTime.UtcNow;
+        var lastArrived = started;
+        var asking = false;
+        string? trouble = null;
+        while (true)
+        {
+            window.ThrowIfStopped();
+            if (waiting.RemoveAll(f => !OnlineOnly(Source(f))) > 0)
+            {
+                lastArrived = DateTime.UtcNow;
+                trouble = null;
+            }
+            if (waiting.Count == 0)
+            {
+                Log($"OneDrive downloaded {coming.Count} files ({MB(total)}) in {(DateTime.UtcNow - started).TotalSeconds:N0} s{(asking ? ", some of them asked for" : "")}.");
+                return;
+            }
+            var here = total - waiting.Sum(f => f.Size);
+            window.Report($"Downloading Photo Gallery through OneDrive: {here / 1048576:N0} of {total / 1048576:N0} MB" + trouble, here, total);
+            if (!asking && DateTime.UtcNow - lastArrived > Stalled)
+            {
+                Log($"Nothing arrived for {Stalled.TotalSeconds:N0} s, with {waiting.Count} files to come: asking OneDrive for them.");
+                asking = true;
+            }
+            if (!asking)
+            {
+                Thread.Sleep(500);
+                continue;
+            }
+            var next = waiting[0];
+            try
+            {
+                using (var stream = new FileStream(Source(next), FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 1 << 20))
+                    stream.CopyTo(Stream.Null);
+                waiting.Remove(next); // read through once, it's here, whatever its attributes say
+            }
+            catch (IOException e) when (IsCloudError(e))
+            {
+                Log($"OneDrive couldn't download {next.Path}: 0x{e.HResult:X8} {e.Message} (attributes 0x{Attributes(Source(next)):X})");
+                trouble = $"\n\nOneDrive hasn't been able to download {next.Path} yet: {e.Message} Check that OneDrive is running and not paused.";
+                asking = false; // waits again before the next try
+                lastArrived = DateTime.UtcNow;
+            }
+        }
+    }
+
+    /// <summary>Copies one of the release's files, trying again a few times if OneDrive has to download it and can't.</summary>
+    private static void Copy(ReleaseFile.Entry file, string target, ProgressWindow window)
+    {
+        for (var attempt = 1; ; attempt++)
+        {
+            try
+            {
+                File.Copy(Source(file), target, overwrite: true);
+                return;
+            }
+            catch (IOException e) when (IsCloudError(e))
+            {
+                Log($"Copying {file.Path}, try {attempt}: 0x{e.HResult:X8} {e.Message} (attributes 0x{Attributes(Source(file)):X})");
+                if (attempt == 4) throw new DownloadException(file.Path, e);
+                for (var wait = 0; wait < 10 * attempt; wait++)
+                {
+                    window.ThrowIfStopped();
+                    Thread.Sleep(500);
+                }
+            }
+        }
+    }
+
+    /// <summary>One of OneDrive's errors (the Windows cloud file errors, ERROR_CLOUD_FILE_PROVIDER_NOT_RUNNING to ERROR_CLOUD_FILE_REQUEST_TIMEOUT).</summary>
+    private static bool IsCloudError(IOException e) => unchecked((uint)e.HResult) is >= 0x8007016A and <= 0x800701AA;
+
+    private sealed class DownloadException(string file, IOException inner) : IOException(inner.Message, inner)
+    {
+        public string File { get; } = file;
+    }
+
+    private const FileAttributes RecallOnDataAccess = (FileAttributes)0x400000;
+    private const FileAttributes Pinned = (FileAttributes)0x80000;
+    private const FileAttributes Unpinned = (FileAttributes)0x100000;
+
+    private static int Attributes(string path)
+    {
+        try { return (int)File.GetAttributes(path); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return -1; }
+    }
+
+    /// <summary>OneDrive has only a placeholder for it on this computer: it downloads when something reads it.</summary>
+    private static bool OnlineOnly(string path)
+    {
+        var attributes = Attributes(path);
+        return attributes != -1 && ((FileAttributes)attributes & (RecallOnDataAccess | FileAttributes.Offline)) != 0;
+    }
+
+    /// <summary>"Always keep on this device" for each of the files, so OneDrive downloads them now.</summary>
+    private static void KeepDownloaded(List<ReleaseFile.Entry> files)
+    {
+        foreach (var file in files)
+        {
+            try
+            {
+                var attributes = File.GetAttributes(Source(file));
+                if ((attributes & Pinned) == 0) File.SetAttributes(Source(file), (attributes | Pinned) & ~Unpinned);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Log($"Couldn't set \"Always keep on this device\" on {file.Path}: {e.Message}");
+            }
+        }
+    }
+
+    private static readonly string LogFile = Path.Combine(
+        Environment.GetEnvironmentVariable("PHOTOGALLERY_DATA") is { Length: > 0 } data ? Path.GetFullPath(data)
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "PhotoGallery"),
+        "launcher.log");
+
+    private static readonly object LogLock = new();
+
+    /// <summary>A line in launcher.log, beside the app's own log; it starts over past 1 MB.</summary>
+    private static void Log(string line)
+    {
+        lock (LogLock)
+        {
+            try
+            {
+                Directory.CreateDirectory(Path.GetDirectoryName(LogFile)!);
+                if (File.Exists(LogFile) && new FileInfo(LogFile).Length > 1 << 20) File.Delete(LogFile);
+                File.AppendAllText(LogFile, $"{DateTime.Now:yyyy-MM-dd HH:mm:ss} {line}{Environment.NewLine}");
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+    }
+
+    private static string MB(long bytes) => $"{bytes / 1048576.0:N0} MB";
 
     private static int Start(string[] args)
     {
@@ -349,53 +528,63 @@ internal static class Shortcuts
     private static extern int PropVariantClear(ref PropVariant value);
 }
 
-/// <summary>Shows how far an update has come, when it takes more than a moment.</summary>
+/// <summary>
+/// Shows how far an update has come, when it takes more than a moment. Closing it stops the update, which
+/// <see cref="ThrowIfStopped"/> passes on to the thread doing it.
+/// </summary>
 internal sealed class ProgressWindow : Form
 {
     private readonly ProgressBar _bar = new() { Dock = DockStyle.Bottom, Height = 18, Maximum = 1000 };
-    private readonly Label _label = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft };
-    private readonly long _total;
-    private readonly string _build;
-    private long _done;
-    private volatile bool _finished;
+    private readonly Label _label = new() { Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft, Text = "Getting Photo Gallery ready…" };
+    private volatile Tuple<string, long, long>? _progress;
+    private volatile bool _finished, _stopped;
 
-    public ProgressWindow(string build, long total)
+    public ProgressWindow()
     {
-        _build = build;
-        _total = Math.Max(1, total);
         Text = "Photo Gallery";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = MinimizeBox = false;
         StartPosition = FormStartPosition.CenterScreen;
         AutoScaleMode = AutoScaleMode.Dpi;
-        ClientSize = new Size(440, 96);
+        ClientSize = new Size(460, 132);
         Padding = new Padding(16);
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         Controls.Add(_label);
         Controls.Add(_bar);
-        ShowProgress(0);
         var timer = new System.Windows.Forms.Timer { Interval = 150 };
         timer.Tick += (_, _) =>
         {
             if (_finished) Close();
-            else ShowProgress(Interlocked.Read(ref _done));
+            else if (_progress is { } progress) Show(progress.Item1, progress.Item2, progress.Item3);
         };
         timer.Start();
     }
 
-    public void Report(long done) => Interlocked.Exchange(ref _done, done);
+    /// <summary>From any thread: what it's doing, and how far through it is.</summary>
+    public void Report(string text, long done, long total) => _progress = Tuple.Create(text, done, total);
 
     public void Done() => _finished = true;
 
-    private void ShowProgress(long done)
+    public void ThrowIfStopped()
     {
-        _bar.Value = (int)Math.Min(1000, 1000 * done / _total);
-        _label.Text = $"Updating Photo Gallery on this computer to {_build}: {done / 1048576:N0} of {_total / 1048576:N0} MB";
+        if (_stopped) throw new OperationCanceledException();
+    }
+
+    private void Show(string text, long done, long total)
+    {
+        _bar.Value = (int)Math.Min(1000, 1000 * done / Math.Max(1, total));
+        if (_label.Text != text) _label.Text = text;
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
         if (_finished) Close();
+    }
+
+    protected override void OnFormClosing(FormClosingEventArgs e)
+    {
+        if (!_finished) _stopped = true;
+        base.OnFormClosing(e);
     }
 }

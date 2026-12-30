@@ -391,9 +391,12 @@ Gallery`, then starts it. Run it again to update; close Photo Gallery first.
 - **This computer:** it adds **Photo Gallery** to the Start menu. To pin it to the taskbar, right-click it there ›
   **Pin to taskbar**, once (not the open app's taskbar button, which would skip the updates).
 - **Your other computers:** once OneDrive has the folder, double-click `Photo Gallery.exe` in it, once. That adds
-  Photo Gallery to their Start menu too. They need nothing else installed.
+  Photo Gallery to their Start menu too. They need nothing else installed. If OneDrive hasn't downloaded all the
+  app's files yet, it waits for them, showing how far OneDrive has got; closing that window stops it.
 - **Updates arrive by themselves.** Each start checks the folder first and copies only what changed, a few MB for most
   updates. An update waits while Photo Gallery is open on that computer, or while OneDrive is still bringing it.
+- **What it did** is in `launcher.log`, in `%LocalAppData%\PhotoGallery`: each update, and any file OneDrive couldn't
+  download.
 - **Each computer runs its own copy**, in `%LocalAppData%\Programs\PhotoGallery`, never the one in OneDrive. That way an
   update arriving there can't swap files under a copy that's open.
 
