@@ -79,9 +79,9 @@ public sealed partial class AlbumsPage : Page
         _shareTimer?.Stop();
     }
 
-    private void OnPublishingChanged() => DispatcherQueue.TryEnqueue(() => _ = RefreshSharingAsync());
+    private void OnPublishingChanged() => DispatcherQueue?.TryEnqueue(() => _ = RefreshSharingAsync());
 
-    private void OnAlbumsChangedInOneDrive(PhotoGallery.Core.Cloud.AlbumSyncResult result) => DispatcherQueue.TryEnqueue(() => _ = LoadAsync());
+    private void OnAlbumsChangedInOneDrive(PhotoGallery.Core.Cloud.AlbumSyncResult result) => DispatcherQueue?.TryEnqueue(() => _ = LoadAsync());
 
     /// <summary>Says on each album where it stands in OneDrive, looking again every couple of seconds while one is on its way.</summary>
     private async Task RefreshSharingAsync()

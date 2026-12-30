@@ -70,13 +70,13 @@ public partial class App : Application
         _window.Activate();
         // An album shared (or published) has reached OneDrive: said wherever the user is by then.
         var window = _window;
-        _services.Publishing.AlbumsArrived += names => window.DispatcherQueue.TryEnqueue(() => window.ShowStatus(names.Count == 1
+        _services.Publishing.AlbumsArrived += names => window.DispatcherQueue?.TryEnqueue(() => window.ShowStatus(names.Count == 1
             ? $"“{names[0]}” is in OneDrive now. Its Share button opens it there, to choose who can see it."
             : $"{names.Count:N0} albums are in OneDrive now."));
         // Albums made or deleted in OneDrive: here too now.
         _services.Publishing.AlbumsChangedInOneDrive += result =>
         {
-            if (AlbumsFromOneDriveMessage(result) is { } message) window.DispatcherQueue.TryEnqueue(() => window.ShowStatus(message));
+            if (AlbumsFromOneDriveMessage(result) is { } message) window.DispatcherQueue?.TryEnqueue(() => window.ShowStatus(message));
         };
 
         Task signIn = _services.OneDrive.TrySignInSilentAsync();
@@ -141,7 +141,7 @@ public partial class App : Application
         if (services.Settings.RemoteEnabled) _ = services.Remote.ApplyAsync(); // so Settings says why it's not on here
         while (!services.BackgroundWork.TryTake()) await Task.Delay(TimeSpan.FromSeconds(30));
         PhotoGallery.Core.Log.Info("The other copy of Photo Gallery closed: this one does the background work now");
-        _window?.DispatcherQueue.TryEnqueue(() => _window.ShowStatus("The other copy of Photo Gallery closed: this one does the background work now."));
+        _window?.DispatcherQueue?.TryEnqueue(() => _window.ShowStatus("The other copy of Photo Gallery closed: this one does the background work now."));
         services.Transcription.SkipCrashedVideo(); // if the other copy went down mid-video
         await StartBackgroundWorkAsync(services, signIn, settle: TimeSpan.Zero);
         // Already started for what was asked on screen: wake them for the backlog.

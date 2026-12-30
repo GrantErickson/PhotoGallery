@@ -45,27 +45,27 @@ public sealed partial class ViewerControl : UserControl
         Emailing.AddMenuItems(EmailMenu.Items, Shown);
         Emailing.AddMenuItems(EmailSubMenu.Items, Shown);
         Player.SetMediaPlayer(_player);
-        _player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(() =>
+        _player.MediaEnded += (_, _) => DispatcherQueue?.TryEnqueue(() =>
         {
             if (_playingMotion && !_motionPinned) StopPlayback();
         });
         _player.PlaybackSession.PositionChanged += (session, _) =>
         {
             var position = session.Position;
-            DispatcherQueue.TryEnqueue(() =>
+            DispatcherQueue?.TryEnqueue(() =>
             {
                 FrameTimeText.Text = FormatPosition(position);
                 FollowTranscript(position);
             });
         };
-        S.Transcription.Progress += (mediaId, fraction) => DispatcherQueue.TryEnqueue(() =>
+        S.Transcription.Progress += (mediaId, fraction) => DispatcherQueue?.TryEnqueue(() =>
         {
             if (_current?.Id != mediaId || TranscriptProgress.Visibility != Visibility.Visible) return;
             TranscriptProgress.IsIndeterminate = false;
             TranscriptProgress.Value = fraction;
             TranscriptStatusText.Text = $"Transcribing… {fraction:P0}";
         });
-        S.Transcription.StateChanged += () => DispatcherQueue.TryEnqueue(() =>
+        S.Transcription.StateChanged += () => DispatcherQueue?.TryEnqueue(() =>
         {
             if (_current is { Kind: MediaKind.Video } && _transcriptLines.Count == 0 && S.Transcription.DownloadProgress is { } d &&
                 TranscriptProgress.Visibility == Visibility.Visible)
@@ -81,7 +81,7 @@ public sealed partial class ViewerControl : UserControl
             if (_playingMotion && session.PlaybackState == MediaPlaybackState.Paused &&
                 session.Position < session.NaturalDuration - TimeSpan.FromMilliseconds(150))
                 _motionPinned = true;
-            if (session.PlaybackState == MediaPlaybackState.Playing) DispatcherQueue.TryEnqueue(HideFramePreview);
+            if (session.PlaybackState == MediaPlaybackState.Playing) DispatcherQueue?.TryEnqueue(HideFramePreview);
         };
         Unloaded += (_, _) => StopPlayback();
         var escape = new KeyboardAccelerator { Key = VirtualKey.Escape };
@@ -111,7 +111,7 @@ public sealed partial class ViewerControl : UserControl
         InfoToggle.IsChecked = InfoColumn.Width.Value > 0;
         _ = ShowIndexAsync(index);
         // Take focus after the opening click/double-click has finished, or the grid behind keeps it (and its arrow keys).
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Focus(FocusState.Programmatic));
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () => Focus(FocusState.Programmatic));
     }
 
     private async Task ShowIndexAsync(int index)
@@ -162,7 +162,7 @@ public sealed partial class ViewerControl : UserControl
         try
         {
             var full = new BitmapImage();
-            full.ImageFailed += (_, _) => DispatcherQueue.TryEnqueue(() =>
+            full.ImageFailed += (_, _) => DispatcherQueue?.TryEnqueue(() =>
             {
                 if (_current?.Id == id && Photo.Source is null) ShowError("Windows can't decode this file. A codec extension may be missing.");
             });
@@ -173,7 +173,7 @@ public sealed partial class ViewerControl : UserControl
                 if (item.Width >= item.Height) full.DecodePixelWidth = (int)longest;
                 else full.DecodePixelHeight = (int)longest;
             }
-            full.ImageOpened += (_, _) => DispatcherQueue.TryEnqueue(() => LoadingRing.IsActive = false);
+            full.ImageOpened += (_, _) => DispatcherQueue?.TryEnqueue(() => LoadingRing.IsActive = false);
             full.UriSource = new Uri(item.Path);
             Photo.Source = full;
         }

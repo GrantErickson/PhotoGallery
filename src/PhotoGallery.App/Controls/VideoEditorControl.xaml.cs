@@ -34,17 +34,17 @@ public sealed partial class VideoEditorControl : UserControl
         _player.PlaybackSession.PositionChanged += (session, _) =>
         {
             var position = session.Position;
-            DispatcherQueue.TryEnqueue(() => OnPosition(position));
+            DispatcherQueue?.TryEnqueue(() => OnPosition(position));
         };
         _player.PlaybackSession.PlaybackStateChanged += (session, _) =>
         {
             var playing = session.PlaybackState == MediaPlaybackState.Playing;
-            DispatcherQueue.TryEnqueue(() => PlayIcon.Glyph = playing ? "" : "");
+            DispatcherQueue?.TryEnqueue(() => PlayIcon.Glyph = playing ? "" : "");
         };
         _player.MediaOpened += (player, _) =>
         {
             var duration = player.PlaybackSession.NaturalDuration;
-            DispatcherQueue.TryEnqueue(() =>
+            DispatcherQueue?.TryEnqueue(() =>
             {
                 _duration = duration;
                 Scrubber.Maximum = Math.Max(0.001, duration.TotalSeconds);

@@ -210,7 +210,7 @@ public sealed partial class GalleryView : UserControl
         S.SaveSettings();
     }
 
-    private void OnLibraryChanged() => DispatcherQueue.TryEnqueue(() => _ = ReloadAsync(keepPosition: true));
+    private void OnLibraryChanged() => DispatcherQueue?.TryEnqueue(() => _ = ReloadAsync(keepPosition: true));
 
     /// <param name="keepPosition">
     /// The same view with other filters (or reloaded): keep what's selected, and keep the photo in view (a selected one,
@@ -337,16 +337,16 @@ public sealed partial class GalleryView : UserControl
                 ShowAt(chosen, null, version); // nothing was shown before (no matches): the chosen photo, in the middle
         }
         if (_restore is not null)
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ApplyRestore); // after layout
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, ApplyRestore); // after layout
         if (_reveal is { } reveal)
         {
             _reveal = null;
-            DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+            DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
             {
                 if (!Reveal(reveal)) App.MainWindow.ShowStatus("That photo isn't in this view.");
             });
         }
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             UpdateCurrentDate();
             _warm = null; // laid out
@@ -521,7 +521,7 @@ public sealed partial class GalleryView : UserControl
     private MediaPlayer CreatePreviewPlayer()
     {
         var player = new MediaPlayer { AutoPlay = false };
-        player.MediaEnded += (_, _) => DispatcherQueue.TryEnqueue(StopPreview);
+        player.MediaEnded += (_, _) => DispatcherQueue?.TryEnqueue(StopPreview);
         return player;
     }
 
@@ -684,7 +684,7 @@ public sealed partial class GalleryView : UserControl
         Grid.SelectedItems.Clear();
         Grid.SelectedItem = item;
         Grid.ScrollIntoView(item, ScrollIntoViewAlignment.Leading);
-        DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+        DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
         {
             // Then down from the top to the middle, so what was taken just before and after shows around it.
             Grid.UpdateLayout();
@@ -789,7 +789,7 @@ public sealed partial class GalleryView : UserControl
             Grid.UpdateLayout();
             if (PlaceAt(item, top) is not { } now)
             {
-                DispatcherQueue.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
+                DispatcherQueue?.TryEnqueue(Microsoft.UI.Dispatching.DispatcherQueuePriority.Low, () =>
                 {
                     if (version != _loadVersion) return;
                     Grid.UpdateLayout();

@@ -37,11 +37,11 @@ public sealed partial class MainWindow : Window
         Root.AddHandler(UIElement.PointerPressedEvent, new Microsoft.UI.Xaml.Input.PointerEventHandler(OnRootPointerPressed), handledEventsToo: true);
         AppWindow.Closing += OnClosing;
         var indexing = App.Services.Indexing;
-        indexing.ProgressChanged += p => DispatcherQueue.TryEnqueue(() => OnIndexProgress(p));
-        indexing.StatusChanged += s => DispatcherQueue.TryEnqueue(() => ShowStatus(s ?? "", sticky: true));
-        App.Services.CloudSync.StatusChanged += s => DispatcherQueue.TryEnqueue(() => ShowStatus(s, sticky: true));
-        App.Services.Compression.StateChanged += () => DispatcherQueue.TryEnqueue(ShowCompression);
-        App.Services.Compression.Finished += run => DispatcherQueue.TryEnqueue(() => ShowStatus(CompressionSummary(run), sticky: true));
+        indexing.ProgressChanged += p => DispatcherQueue?.TryEnqueue(() => OnIndexProgress(p));
+        indexing.StatusChanged += s => DispatcherQueue?.TryEnqueue(() => ShowStatus(s ?? "", sticky: true));
+        App.Services.CloudSync.StatusChanged += s => DispatcherQueue?.TryEnqueue(() => ShowStatus(s, sticky: true));
+        App.Services.Compression.StateChanged += () => DispatcherQueue?.TryEnqueue(ShowCompression);
+        App.Services.Compression.Finished += run => DispatcherQueue?.TryEnqueue(() => ShowStatus(CompressionSummary(run), sticky: true));
 
         // A computer that only looks at another's library opens straight to it.
         if (App.Services.Settings is { RemoteOpenAtStart: true, RemoteComputer: not null }) Nav.SelectedItem = RemoteNavItem;

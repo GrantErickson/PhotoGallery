@@ -102,7 +102,7 @@ public sealed partial class PeoplePage : Page
         InitializeComponent();
         NavigationCacheMode = NavigationCacheMode.Required; // keep the scroll position when coming back from a person
         // New people, names or face boxes from OneDrive: rebuild the tiles (and their avatars) now or when next shown.
-        App.Services.CloudSync.Completed += () => DispatcherQueue.TryEnqueue(() =>
+        App.Services.CloudSync.Completed += () => DispatcherQueue?.TryEnqueue(() =>
         {
             if (IsLoaded) _ = LoadAsync();
             else _stale = true;

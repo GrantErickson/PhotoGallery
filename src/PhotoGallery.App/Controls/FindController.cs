@@ -159,7 +159,7 @@ public sealed class FindController
         Paint(line);
         UpdateCount();
         MatchSelected?.Invoke(line);
-        _list.DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+        _list.DispatcherQueue?.TryEnqueue(DispatcherQueuePriority.Low, () =>
         {
             _list.UpdateLayout();
             if (_list.ContainerFromItem(line) is UIElement container)

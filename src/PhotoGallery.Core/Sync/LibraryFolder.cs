@@ -28,6 +28,9 @@ public sealed class LibraryFolder(string root)
     public string Copies => Path.Combine(Root, "copies");
     public string Readme => Path.Combine(Root, "README.md");
 
+    /// <summary>A shared library is here (not, say, a folder that was moved away from this place).</summary>
+    public bool IsHere => Directory.Exists(Computers);
+
     public string ComputerFolder(string computer) => Path.Combine(Computers, computer);
     public string Changes(string computer) => Path.Combine(ComputerFolder(computer), "changes");
     public string Thumbs(string computer) => Path.Combine(ComputerFolder(computer), "thumbs");

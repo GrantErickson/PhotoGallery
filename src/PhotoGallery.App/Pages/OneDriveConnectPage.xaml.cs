@@ -40,7 +40,7 @@ public sealed partial class OneDriveConnectPage : Page
         Browser.Close();
     }
 
-    private void OnConnected() => DispatcherQueue.TryEnqueue(ShowConnected);
+    private void OnConnected() => DispatcherQueue?.TryEnqueue(ShowConnected);
 
     private void ShowConnected()
     {

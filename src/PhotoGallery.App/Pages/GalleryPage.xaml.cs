@@ -122,7 +122,7 @@ public sealed partial class GalleryPage : Page
     /// This album changed in OneDrive (photos put in or taken out, renamed): shown as it is now. Deleted there: it's gone
     /// here too, so back to the albums (the status bar says why).
     /// </summary>
-    private void OnAlbumsChangedInOneDrive(Core.Cloud.AlbumSyncResult result) => DispatcherQueue.TryEnqueue(async () =>
+    private void OnAlbumsChangedInOneDrive(Core.Cloud.AlbumSyncResult result) => DispatcherQueue?.TryEnqueue(async () =>
     {
         if (_request?.AlbumId is not { } albumId) return;
         if (result.Deleted.Any(a => a.AlbumId == albumId))
@@ -171,7 +171,7 @@ public sealed partial class GalleryPage : Page
         }
     }
 
-    private void OnPublishingChanged() => DispatcherQueue.TryEnqueue(() => _ = RefreshShareAsync());
+    private void OnPublishingChanged() => DispatcherQueue?.TryEnqueue(() => _ = RefreshShareAsync());
 
     /// <summary>Shows where the album stands on its way to OneDrive, looking again every couple of seconds while it's on its way.</summary>
     private async Task RefreshShareAsync()

@@ -77,9 +77,11 @@ it up the next time it starts Photo Gallery.
   app\                 the app
   release.txt          the list of its files
   Photo Gallery.exe    starts it, after updating this computer's copy
+  Library\             the library shared between your computers, if you share it here (Settings > Share this
+                       library...). Don't delete it: the other computers keep in step through it.
 
 Each computer runs its own copy, in %LOCALAPPDATA%\Programs\PhotoGallery, and keeps its library data in
-%LOCALAPPDATA%\PhotoGallery.
+%LOCALAPPDATA%\PhotoGallery. Installing a newer one only replaces app\ and the files beside it, never Library\.
 '@)
 
 $lines = New-Object 'System.Collections.Generic.List[string]'

@@ -306,6 +306,7 @@ works out live in its own database.
 - **The photos stay in OneDrive, where they are.** A computer shows thumbnails the others made, so it doesn't need
   every photo downloaded. A photo downloads when you open it full size.
 - **Settings › Share this library…**, on the computer that has all your photos:
+  - it suggests `OneDrive\Apps\Photo Gallery\Library`, beside the app that `PhotoGallery.bat install` puts there;
   - it first keeps a copy of the database as it was (`gallery.before-sharing-….db`, in the app's data folder);
   - it then writes a full copy of the library into the folder, about 280 MB for 250,000 photos;
   - in the background, it adds the thumbnails, about 6 GB;
@@ -325,6 +326,9 @@ works out live in its own database.
   - each file in the folder has one writer and is never edited, so OneDrive never has two versions to choose between;
   - the computer in charge writes a full copy every week, and the last four are kept, with a month of changes;
   - *Rebuild from the full copy*, in Settings, is for a computer that was away too long.
+- **Moving the folder:** close Photo Gallery on every computer, then move it in OneDrive. Each computer then says it
+  can't find it: *Find the shared folder…*, in Settings, says where it is now. Until then that computer doesn't write
+  to the folder and doesn't do the jobs of the one in charge.
 - **Not yet:**
   - choosing which jobs each computer does;
   - one list of library folders for all the computers (each keeps its own, set from the library's when it joins);

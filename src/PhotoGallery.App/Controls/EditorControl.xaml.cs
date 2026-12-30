@@ -121,7 +121,7 @@ public sealed partial class EditorControl : UserControl
         _fit = EditRenderer.Fit(size, sender.Size);
         args.DrawingSession.DrawImage(image, _fit, new Rect(0, 0, size.Width, size.Height));
         if (!ReferenceEquals(image, _source)) (image as IDisposable)?.Dispose();
-        DispatcherQueue.TryEnqueue(UpdateOverlay);
+        DispatcherQueue?.TryEnqueue(UpdateOverlay);
     }
 
     private void OnStageSizeChanged(object sender, SizeChangedEventArgs e)

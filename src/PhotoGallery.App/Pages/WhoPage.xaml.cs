@@ -65,7 +65,7 @@ public sealed partial class WhoPage : Page
     {
         InitializeComponent();
         NavigationCacheMode = NavigationCacheMode.Required; // back from a person's photos to the same place
-        S.PeopleChanges.StateChanged += () => DispatcherQueue.TryEnqueue(ShowSending);
+        S.PeopleChanges.StateChanged += () => DispatcherQueue?.TryEnqueue(ShowSending);
     }
 
     protected override async void OnNavigatedTo(NavigationEventArgs e)

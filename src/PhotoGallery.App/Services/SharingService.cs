@@ -42,13 +42,15 @@ public sealed class SharingService(AppServices services)
     /// This computer may do the jobs only one computer does: removing photos that are gone, OneDrive's people and tags,
     /// publishing, place names, compressing videos, estimated dates and locations. Always, for a library that isn't shared.
     /// </summary>
-    public bool InCharge => _replica is null || _inCharge;
+    public bool InCharge => _inCharge;
 
     public DateTimeOffset? LastSynced { get; private set; }
     /// <summary>What's wrong, in words for Settings; null when all is well.</summary>
     public string? Problem { get; private set; }
     /// <summary>This computer was away so long that changes it needed are gone: it has to be rebuilt from the newest copy.</summary>
     public bool NeedsRebuild { get; private set; }
+    /// <summary>This library is shared, but its folder isn't where this computer last had it (moved, most likely).</summary>
+    public bool FolderMissing { get; private set; }
     public bool IsCopying { get; private set; }
 
     /// <summary>At start (before anything shows a thumbnail): opens the shared library, if this one is.</summary>
@@ -57,12 +59,44 @@ public sealed class SharingService(AppServices services)
         bool shared;
         using (var db = services.Database.Open()) shared = SyncSchema.IsEnabled(db);
         if (!shared) return;
+        _inCharge = ComputerInCharge.IsThisComputer(services.Database); // also while the folder isn't found: no jobs that only the one in charge should do
         if (services.Settings.SharedLibraryFolder is not { Length: > 0 } path)
         {
             Problem = "This library is shared, but this computer doesn't know the folder it's shared through.";
             return;
         }
-        Attach(new LibraryFolder(path));
+        var folder = new LibraryFolder(path);
+        if (!folder.IsHere)
+        {
+            // Writing to it now would start a new, empty library folder where the old one was.
+            FolderMissing = true;
+            Problem = $"This library is shared through {path}, but that folder isn't there. If it was moved, use Find the shared folder… to say where it is now.";
+            Log.Info($"Sharing: {path} isn't there, so the library isn't kept in step until it's found");
+            return;
+        }
+        Attach(folder);
+    }
+
+    /// <summary>
+    /// The shared folder was moved: uses it from <paramref name="path"/>, once that's this library's folder (this
+    /// computer's own folder is in it).
+    /// </summary>
+    public void UseMovedFolder(string path)
+    {
+        var folder = new LibraryFolder(path);
+        string? me;
+        using (var db = services.Database.Open()) me = db.ExecuteScalar<string?>("SELECT Value FROM _SyncMeta WHERE Key = 'Computer'");
+        if (me is null || !Directory.Exists(folder.ComputerFolder(me)))
+            throw new InvalidOperationException($"{path} isn't this library's folder: there's nothing from this computer in it.");
+        CloudFiles.Pin(path);
+        services.Settings.SharedLibraryFolder = path;
+        services.SaveSettings();
+        FolderMissing = false;
+        Problem = null;
+        Attach(folder);
+        Log.Info($"Sharing: the library's folder is {path} now");
+        Start();
+        StateChanged?.Invoke();
     }
 
     private void Attach(LibraryFolder folder)
@@ -253,9 +287,14 @@ public sealed class SharingService(AppServices services)
         return ComputerInCharge.Id(db, null);
     }
 
-    /// <summary>Where a new shared library goes unless the user picks another: a folder in OneDrive.</summary>
+    /// <summary>
+    /// Where a new shared library goes unless the user picks another: beside the app in OneDrive's Apps folder, where
+    /// PhotoGallery.bat install puts it for all the computers.
+    /// </summary>
     public string SuggestedFolder() =>
-        Path.Combine(services.Settings.OneDriveRoot is { Length: > 0 } oneDrive ? oneDrive : Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Photo Gallery library");
+        services.Settings.OneDriveRoot is { Length: > 0 } oneDrive
+            ? Path.Combine(oneDrive, "Apps", "Photo Gallery", "Library")
+            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Photo Gallery library");
 
     /// <summary>
     /// The first computer: shares this library through <paramref name="path"/> (a folder in OneDrive, empty or new), writes

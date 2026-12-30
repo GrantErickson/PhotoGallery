@@ -19,13 +19,13 @@ public sealed partial class SettingsPage : Page
         App.Services.Similar.StateChanged += OnTranscriptionChanged;
         App.Services.PlacesOnline.StateChanged += OnTranscriptionChanged;
         App.Services.Compression.StateChanged += OnTranscriptionChanged;
-        App.Services.Remote.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshRemote);
-        App.Services.Sharing.StateChanged += () => DispatcherQueue.TryEnqueue(() =>
+        App.Services.Remote.StateChanged += () => DispatcherQueue?.TryEnqueue(RefreshRemote);
+        App.Services.Sharing.StateChanged += () => DispatcherQueue?.TryEnqueue(() =>
         {
             if (IsLoaded) RefreshSharing();
         });
-        App.Services.PeopleChanges.StateChanged += () => DispatcherQueue.TryEnqueue(RefreshPeopleChanges);
-        App.Services.Publishing.StateChanged += () => DispatcherQueue.TryEnqueue(async () =>
+        App.Services.PeopleChanges.StateChanged += () => DispatcherQueue?.TryEnqueue(RefreshPeopleChanges);
+        App.Services.Publishing.StateChanged += () => DispatcherQueue?.TryEnqueue(async () =>
         {
             if (IsLoaded) await RefreshPublishAsync();
         });
@@ -69,7 +69,7 @@ public sealed partial class SettingsPage : Page
     private DateTime _lastTranscriptRefresh;
 
     /// <summary>Background updates, at most once a second while this page is showing.</summary>
-    private void OnTranscriptionChanged() => DispatcherQueue.TryEnqueue(async () =>
+    private void OnTranscriptionChanged() => DispatcherQueue?.TryEnqueue(async () =>
     {
         if (!IsLoaded || DateTime.UtcNow - _lastTranscriptRefresh < TimeSpan.FromSeconds(1)) return;
         await RefreshTranscriptsAsync();
@@ -196,13 +196,15 @@ public sealed partial class SettingsPage : Page
         var sharing = services.Sharing;
         var pending = Core.Sync.JoinedLibrary.IsPending(services.Paths);
         var shared = sharing.IsShared;
-        ShareStartButton.Visibility = Show(!shared && !pending);
-        ShareJoinButton.Visibility = Show(!shared && !pending);
+        var missing = sharing.FolderMissing; // shared, so Share and Join would be wrong: only finding the folder helps
+        ShareStartButton.Visibility = Show(!shared && !pending && !missing);
+        ShareJoinButton.Visibility = Show(!shared && !pending && !missing);
+        ShareFindButton.Visibility = Show(missing && !pending);
         ShareRestartButton.Visibility = Show(pending);
         ShareSyncButton.Visibility = Show(shared && !pending);
         ShareTakeChargeButton.Visibility = Show(shared && !pending && !sharing.InCharge);
         ShareRebuildButton.Visibility = Show(shared && !pending && sharing.NeedsRebuild);
-        foreach (var button in new[] { ShareStartButton, ShareJoinButton, ShareSyncButton, ShareTakeChargeButton, ShareRebuildButton })
+        foreach (var button in new[] { ShareStartButton, ShareJoinButton, ShareFindButton, ShareSyncButton, ShareTakeChargeButton, ShareRebuildButton })
             button.IsEnabled = !_sharingBusy && services.OwnsBackgroundWork;
         if (_sharingBusy) return; // the work in progress says what it's doing
 
@@ -294,6 +296,12 @@ public sealed partial class SettingsPage : Page
                 "Photo Gallery restarts to start using it.", "Join"))
             return;
         await SharingStepAsync(progress => App.Services.Sharing.JoinAsync(path, progress: progress));
+    }
+
+    private async void OnShareFind(object sender, RoutedEventArgs e)
+    {
+        if (await AskForSharedFolderAsync("Find the shared folder", "Use it") is not { } path) return;
+        await SharingStepAsync(_ => Task.Run(() => App.Services.Sharing.UseMovedFolder(path)));
     }
 
     private async void OnShareRebuild(object sender, RoutedEventArgs e)
