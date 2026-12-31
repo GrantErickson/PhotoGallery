@@ -834,24 +834,33 @@ public sealed class SyncTests : IDisposable
         Assert.Equal((3, 2), (laptop.Media.Get(a.Id)!.Rating, laptop.Media.Get(b.Id)!.Rating));
     }
 
-    [Fact]
-    public async Task The_first_formats_change_files_move_into_the_new_kind_with_their_numbers()
+    /// <summary>
+    /// As the first format had them: <paramref name="computer"/>'s files 1 and 2, one per batch (rating
+    /// <paramref name="a"/> 1, then <paramref name="b"/> 2), in its <c>changes\</c> folder.
+    /// </summary>
+    private string WriteOldChangeFiles(string computer, Stamp born, MediaItem a, MediaItem b)
     {
-        var (main, laptop, a, b) = await TwoComputersAsync();
-        // As the first format had them: files 1 and 2, one per batch, and the computer's next file is 3.
-        var old = Folder.OldChanges(main.Id);
+        var old = Folder.OldChanges(computer);
         Directory.CreateDirectory(old);
-        var born = main.Replica.Base.ToString();
         for (var n = 1; n <= 2; n++)
         {
-            var at = Stamp.Time(DateTimeOffset.UtcNow.AddSeconds(n).ToUnixTimeMilliseconds());
+            var at = Stamp.Time(DateTimeOffset.UtcNow.AddMilliseconds(n).ToUnixTimeMilliseconds());
             File.WriteAllLines(Path.Combine(old, $"{n:D9}.jsonl"),
             [
-                $$"""{"file":{{n}},"computer":"{{main.Id}}","format":1,"written":"{{at}}"}""",
+                $$"""{"file":{{n}},"computer":"{{computer}}","format":1,"written":"{{at}}"}""",
                 $$$"""{"table":"Media","key":[{{{(n == 1 ? a.Id : b.Id)}}}],"at":"{{{at}}}","set":{"Rating":{{{n}}}},"born":"{{{born}}}","rest":{}}""",
                 """{"end":1}""",
             ]);
         }
+        return old;
+    }
+
+    [Fact]
+    public async Task The_first_formats_change_files_move_into_the_new_kind_with_their_numbers()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        // The computer's next file is 3.
+        var old = WriteOldChangeFiles(main.Id, main.Replica.Base, a, b);
         File.WriteAllText(Path.Combine(old, "~000000003.jsonl.partial"), "{"); // from a crash while writing
         using (var db = main.Database.Open()) db.Execute("INSERT OR REPLACE INTO _SyncMeta (Key, Value) VALUES ('NextFile', 3)");
 
@@ -865,6 +874,52 @@ public sealed class SyncTests : IDisposable
         Assert.Equal(3, (await laptop.SyncAsync()).BatchesRead);
         Assert.Equal((1, 2), (laptop.Media.Get(a.Id)!.Rating, laptop.Media.Get(b.Id)!.Rating));
         Assert.True(laptop.Media.Get(a.Id)!.UtilityOverride);
+    }
+
+    [Fact]
+    public async Task First_format_change_files_OneDrive_wont_let_go_of_yet_dont_stop_the_sync_and_arent_moved_twice()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        var old = WriteOldChangeFiles(main.Id, main.Replica.Base, a, b);
+        using (var db = main.Database.Open()) db.Execute("INSERT OR REPLACE INTO _SyncMeta (Key, Value) VALUES ('NextFile', 3)");
+
+        main.Media.SetUtilityOverride([a.Id], true);
+        using (new FileStream(Path.Combine(old, "000000002.jsonl"), FileMode.Open, FileAccess.Read, FileShare.Read)) // OneDrive has it
+            await main.SyncAsync();
+        Assert.Equal([Path.Combine(old, "000000002.jsonl")], Directory.GetFiles(old));
+        Assert.Equal([1L, 3L], Folder.ChangeFiles(main.Id).Select(f => f.First));
+
+        await Task.Delay(20, Ct); // later than the first format's batches
+        main.Media.SetRating([a.Id], 5);
+        await main.SyncAsync(); // file 2 is in the moved file already: it just goes
+        Assert.False(Directory.Exists(old));
+        Assert.Equal([1L, 3L], Folder.ChangeFiles(main.Id).Select(f => f.First));
+        Assert.Equal([1L, 2L, 3L, 4L], Batches(Folder, main.Id));
+
+        Assert.Equal(4, (await laptop.SyncAsync()).BatchesRead);
+        Assert.Equal((5, 2), (laptop.Media.Get(a.Id)!.Rating, laptop.Media.Get(b.Id)!.Rating));
+    }
+
+    [Fact]
+    public async Task A_computer_joining_again_as_itself_with_first_format_files_the_copy_lacks_takes_them_in()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        // The kitchen PC wrote two batches in the first format; the copy has the first. Then it was wiped, before it ran
+        // a version with the new kind of change file, and joins again as itself.
+        var kitchen = SyncReplica.NewComputerId("Kitchen");
+        Directory.CreateDirectory(Folder.ComputerFolder(kitchen));
+        WriteOldChangeFiles(kitchen, main.Replica.Base, a, b);
+        using (var db = main.Database.Open()) db.Execute("INSERT OR REPLACE INTO _SyncMeta (Key, Value) VALUES (@key, 1)", new { key = $"Read:{kitchen}" });
+        await main.Replica.WriteCopyAsync([main.Root], Ct);
+
+        var again = NewComputer(@"D:\OneDrive");
+        SyncReplica.Join(SyncReplica.LatestCopy(Folder)!, Folder, again.Database, "Kitchen", kitchen);
+        await again.SyncAsync();
+        Assert.Equal(kitchen, again.Id);
+        Assert.Equal(2, again.Media.Get(b.Id)!.Rating); // its own second batch, which the copy didn't have
+        again.Media.SetRating([a.Id], 4);
+        await again.SyncAsync();
+        Assert.Equal([1L, 2L, 3L], Batches(Folder, kitchen));
     }
 
     [Fact]

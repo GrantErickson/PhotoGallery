@@ -290,7 +290,7 @@ public sealed partial class SyncReplica
     /// <summary>The last batch of a computer's changes in the folder (0 if it has none here).</summary>
     internal static long LastBatch(LibraryFolder folder, string computer)
     {
-        if (folder.ChangeFiles(computer) is not [.., var (first, path)]) return 0;
+        if (folder.ChangeFiles(computer) is not [.., var (first, path)]) return folder.OldChangeFiles(computer) is [.., var (number, _)] ? number : 0; // not moved into the new kind yet
         var read = ChangeLogReader.Read(path, 0, long.MaxValue);
         return read.LastBatch > 0 ? read.LastBatch : first - 1;
     }

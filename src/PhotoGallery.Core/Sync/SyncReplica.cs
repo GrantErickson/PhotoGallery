@@ -380,11 +380,16 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
             if (runs.Count == 0 || runs[^1][^1].Number + 1 != file.Number) runs.Add([]);
             runs[^1].Add(file);
         }
+        // Moved before, and the old ones not all deleted (OneDrive had them): nothing to move again. Only moving them makes
+        // this computer's change files of the new kind before it adds to one, so one starting at or before a run has it.
+        var moved = folder.ChangeFiles(me);
+        var written = 0;
         foreach (var run in runs)
         {
             var first = run[0].Number;
             var target = folder.ChangeFile(me, first) + ".gz";
-            if (File.Exists(target)) continue; // moved before, and the old ones not deleted
+            if (moved.Any(f => f.First <= first)) continue;
+            written++;
             var temp = Path.Combine(folder.ComputerFolder(me), $"~{Path.GetFileName(target)}.partial");
             using (var file = File.Create(temp))
             using (var gzip = new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionLevel.Optimal))
@@ -414,10 +419,17 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
             }
             File.Move(temp, target);
         }
-        foreach (var (_, path) in old) File.Delete(path);
-        foreach (var leftover in Directory.EnumerateFiles(dir)) File.Delete(leftover); // half-written ones from crashes
-        Directory.Delete(dir);
-        if (old.Count > 0) Log.Info($"Sync: this computer's {old.Count:N0} change files of the first format went into {runs.Count:N0} of the new kind");
+        if (written > 0) Log.Info($"Sync: this computer's {old.Count:N0} change files of the first format went into {written:N0} of the new kind");
+        // The old ones go, as far as OneDrive lets them now (it can hold a file or the folder a while): the rest next time.
+        try
+        {
+            foreach (var path in Directory.EnumerateFiles(dir)) File.Delete(path); // half-written ones from crashes too
+            Directory.Delete(dir);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            if (written > 0) Log.Info($"Sync: the first format's change files can't all be deleted yet ({e.Message}); next time");
+        }
     }
 
     /// <summary>

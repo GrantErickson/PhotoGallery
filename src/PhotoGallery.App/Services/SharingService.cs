@@ -34,6 +34,7 @@ public sealed class SharingService(AppServices services)
     private bool _inCharge = true;
     private long _lastSeq;
     private DateTime _pendingSince, _lastSync, _lastPack, _lastPrune, _lastCopyCheck;
+    private DateTime _retryAt; // after a failure, not before (but at once when asked)
 
     /// <summary>Something here changed (synced, a problem, who's in charge): Settings shows it again.</summary>
     public event Action? StateChanged;
@@ -251,6 +252,7 @@ public sealed class SharingService(AppServices services)
     public void Nudge()
     {
         _arrived = true;
+        _retryAt = DateTime.MinValue;
         _wake.Release();
     }
 
@@ -264,7 +266,7 @@ public sealed class SharingService(AppServices services)
             _tidyNow = false;
             try
             {
-                if (tidy || _arrived || OwnChangesReady() || DateTime.UtcNow - _lastSync >= AtMost)
+                if (tidy || DateTime.UtcNow >= _retryAt && (_arrived || OwnChangesReady() || DateTime.UtcNow - _lastSync >= AtMost))
                 {
                     _arrived = false;
                     await SyncOnceAsync();
@@ -305,7 +307,8 @@ public sealed class SharingService(AppServices services)
             {
                 Log.Error("Sharing: keeping the library in step failed; trying again in a minute", e);
                 SetProblem($"Keeping the library in step failed: {e.Message}");
-                _lastSync = DateTime.UtcNow; // not again at once
+                _retryAt = DateTime.UtcNow + AtMost; // not again at once (its changes still wait, and would at every wake)
+                _arrived = true; // what came meanwhile is taken in then
             }
             finally
             {
