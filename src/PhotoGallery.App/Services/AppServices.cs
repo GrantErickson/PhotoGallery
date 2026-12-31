@@ -65,6 +65,7 @@ public sealed class AppServices
         PlacesOnline = new PoiService(this);
         Compressions = new CompressionRepository(Database);
         Compression = new CompressionService(this);
+        DateWriting = new DateWritingService(this);
         Remote = new RemoteAccessService(this);
         Media.Removed += ForgetRemoved;
     }
@@ -160,6 +161,8 @@ public sealed class AppServices
     /// <summary>Videos to compress in place, and what became of them.</summary>
     public CompressionRepository Compressions { get; }
     public CompressionService Compression { get; }
+    /// <summary>Writes dates set by hand into their files (on the computer in charge).</summary>
+    public DateWritingService DateWriting { get; }
 
     public void SaveSettings() => Settings.Save(Paths);
 }

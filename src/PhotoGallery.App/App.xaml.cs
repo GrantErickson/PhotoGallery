@@ -63,6 +63,7 @@ public partial class App : Application
             Clipboard.KeepAfterExit();
             _services.Transcription.Shutdown();
             _services.Compression.Shutdown(); // the video being compressed is done again next time
+            _services.DateWriting.Shutdown(); // after the file being written: the rest wait for next time
             Task.Run(_services.Remote.StopAsync).Wait(TimeSpan.FromSeconds(3)); // off the UI thread: its awaits would need it
             _services.Similar.Dispose();
             _services.Thumbnails.Dispose();
@@ -70,6 +71,7 @@ public partial class App : Application
         _window.Activate();
         // An album shared (or published) has reached OneDrive: said wherever the user is by then.
         var window = _window;
+        _services.DateWriting.Finished += (written, kept) => window.DispatcherQueue?.TryEnqueue(() => window.ShowStatus(ChangingDates.Written(written, kept)));
         _services.Publishing.AlbumsArrived += names => window.DispatcherQueue?.TryEnqueue(() => window.ShowStatus(names.Count == 1
             ? $"“{names[0]}” is in OneDrive now. Its Share button opens it there, to choose who can see it."
             : $"{names.Count:N0} albums are in OneDrive now."));
@@ -140,8 +142,12 @@ public partial class App : Application
             services.Publishing.Nudge();
             services.PlacesOnline.Nudge();
             services.Compression.Nudge();
+            services.DateWriting.Nudge();
         };
         services.Indexing.Start();
+        // Dates set by hand go into their files as they're set, here or (arriving with its changes) on another computer.
+        services.DateWriting.Start();
+        services.Indexing.LibraryChanged += services.DateWriting.Nudge;
         if (services.Settings.RemoteEnabled) _ = services.Remote.ApplyAsync();
         await signIn;
         // Tags need the Graph sign-in, people the web session (which loads OneDrive in a hidden view): give the

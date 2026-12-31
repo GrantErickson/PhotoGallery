@@ -132,14 +132,18 @@ public sealed class MediaRepository(GalleryDatabase database)
                                OR Media.Latitude IS excluded.Latitude AND Media.Longitude IS excluded.Longitude THEN Media.PoiId END,
                 FolderId = excluded.FolderId, FileName = excluded.FileName, FileSize = excluded.FileSize,
                 FileModified = excluded.FileModified, Kind = excluded.Kind,
-                -- No date in the file: an estimate stays (until estimated again), and the file's own time never moves later.
-                DateTaken = CASE WHEN excluded.DateSource <> 0 THEN excluded.DateTaken
-                                 WHEN Media.DateSource >= 4 THEN Media.DateTaken
+                -- A date set by hand (7) stays, whatever the file says. No date in the file: an estimate (4-6) stays (until
+                -- estimated again), and the file's own time never moves later.
+                DateTaken = CASE WHEN Media.DateSource = 7 THEN Media.DateTaken
+                                 WHEN excluded.DateSource <> 0 THEN excluded.DateTaken
+                                 WHEN Media.DateSource BETWEEN 4 AND 6 THEN Media.DateTaken
                                  WHEN Media.DateSource = 0 THEN min(Media.DateTaken, excluded.DateTaken)
                                  ELSE excluded.DateTaken END,
-                UtcOffset = CASE WHEN excluded.DateSource = 0 AND Media.DateSource >= 4 THEN Media.UtcOffset ELSE excluded.UtcOffset END,
-                DateSource = CASE WHEN excluded.DateSource = 0 AND Media.DateSource >= 4 THEN Media.DateSource ELSE excluded.DateSource END,
-                DateFromId = CASE WHEN excluded.DateSource = 0 AND Media.DateSource >= 4 THEN Media.DateFromId END,
+                UtcOffset = CASE WHEN Media.DateSource = 7 OR excluded.DateSource = 0 AND Media.DateSource BETWEEN 4 AND 6
+                                 THEN Media.UtcOffset ELSE excluded.UtcOffset END,
+                DateSource = CASE WHEN Media.DateSource = 7 OR excluded.DateSource = 0 AND Media.DateSource BETWEEN 4 AND 6
+                                  THEN Media.DateSource ELSE excluded.DateSource END,
+                DateFromId = CASE WHEN excluded.DateSource = 0 AND Media.DateSource BETWEEN 4 AND 6 THEN Media.DateFromId END,
                 Width = excluded.Width, Height = excluded.Height,
                 Orientation = excluded.Orientation, DurationMs = excluded.DurationMs, CameraMake = excluded.CameraMake,
                 CameraModel = excluded.CameraModel,
@@ -194,18 +198,23 @@ public sealed class MediaRepository(GalleryDatabase database)
     /// stays valid for it, so nothing is done again. Hashes of the bytes are dropped. False, with nothing changed, if
     /// the row isn't at the old size and date any more.
     /// </summary>
-    public bool CarryOverFileChange(long id, long oldSize, long oldModified, long newSize, long newModified)
+    /// <param name="samePicture">Only the file's details changed (a date written into it): the picture's hash, its
+    /// thumbnail and the captions published for it stay valid too.</param>
+    public bool CarryOverFileChange(long id, long oldSize, long oldModified, long newSize, long newModified, bool samePicture = false)
     {
         using var db = database.Open();
         using var tx = db.BeginTransaction();
         var args = new { id, oldSize, oldModified, newSize, newModified };
         if (db.Execute(
-                """
-                UPDATE Media SET FileSize = @newSize, FileModified = @newModified, QuickHash = NULL, PerceptualHash = NULL
+                $"""
+                UPDATE Media SET FileSize = @newSize, FileModified = @newModified, QuickHash = NULL{(samePicture ? "" : ", PerceptualHash = NULL")}
                 WHERE Id = @id AND FileSize = @oldSize AND FileModified = @oldModified
                 """, args, tx) == 0)
             return false;
-        foreach (var table in new[] { "Transcripts", "PhotoText", "Embeddings" })
+        string[] tables = samePicture
+            ? ["Transcripts", "PhotoText", "Embeddings", "ThumbPacks", "PublishedCaptions"]
+            : ["Transcripts", "PhotoText", "Embeddings"];
+        foreach (var table in tables)
             db.Execute($"""
                 UPDATE {table} SET FileSize = @newSize, FileModified = @newModified
                 WHERE MediaId = @id AND FileSize = @oldSize AND FileModified = @oldModified

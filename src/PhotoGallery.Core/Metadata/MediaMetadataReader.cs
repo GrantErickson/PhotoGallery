@@ -36,17 +36,34 @@ public static class MediaMetadataReader
     /// <param name="fileName">The name to take a date from when the file has none (a copy being checked goes by the original's).</param>
     public static MediaMetadata Read(string path, MediaKind kind, string? fileName = null)
     {
+        try
+        {
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.RandomAccess);
+            return Read(stream, path, kind, fileName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return Read(Stream.Null, path, kind, fileName); // the name's date, if it has one
+        }
+    }
+
+    /// <summary>The same from the file's content in <paramref name="stream"/> (a new version of it, say, not yet saved).</summary>
+    /// <param name="path">The file's name and type.</param>
+    public static MediaMetadata Read(Stream stream, string path, MediaKind kind, string? fileName = null)
+    {
         fileName ??= Path.GetFileName(path);
         var result = new MediaMetadata();
         try
         {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 64 * 1024, FileOptions.RandomAccess);
-            if (kind == MediaKind.Video)
-                ReadVideo(stream, path, result);
-            else
-                ReadImage(stream, path, result);
+            if (stream.Length > 0)
+            {
+                if (kind == MediaKind.Video)
+                    ReadVideo(stream, path, result);
+                else
+                    ReadImage(stream, path, result);
+            }
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ImageProcessingException or ArgumentException or InvalidOperationException or IndexOutOfRangeException or OverflowException or FormatException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ImageProcessingException or ArgumentException or InvalidOperationException or IndexOutOfRangeException or OverflowException or FormatException or NotSupportedException)
         {
             // Corrupt or unsupported: fall through to the name/mtime date below.
         }

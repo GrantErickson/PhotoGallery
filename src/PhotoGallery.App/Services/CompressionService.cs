@@ -45,6 +45,8 @@ public sealed class CompressionService(AppServices services)
 
     public Run Current => _run;
     public string? CurrentName { get; private set; }
+    /// <summary>The video being compressed, if one is.</summary>
+    public long? CurrentId { get; private set; }
     public double CurrentProgress { get; private set; }
     /// <summary>Why nothing is being compressed although videos are waiting (FFmpeg missing…).</summary>
     public string? Problem { get; private set; }
@@ -152,6 +154,7 @@ public sealed class CompressionService(AppServices services)
         _run.InProgress = true;
         _run.Waiting = Math.Max(0, _run.Waiting - 1);
         CurrentName = item.FileName;
+        CurrentId = item.Id;
         CurrentProgress = 0;
         StateChanged?.Invoke();
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -186,6 +189,7 @@ public sealed class CompressionService(AppServices services)
         {
             _run.InProgress = false;
             CurrentName = null;
+            CurrentId = null;
             StateChanged?.Invoke();
         }
     }
@@ -200,6 +204,9 @@ public sealed class CompressionService(AppServices services)
                 _run.OriginalBytes += outcome.OriginalSize;
                 _run.NewBytes += outcome.NewSize;
                 services.Thumbnails.Invalidate([item.Id]); // made again from the new file (it looks the same)
+                // A date set by hand meanwhile is in the copy only if it was in the file when the copy was made.
+                services.Dates.WriteAgain(item.Id);
+                services.DateWriting.Nudge();
                 Log.Info($"Compressed {item.Path}: {outcome.OriginalSize / 1048576.0:N0} MB → {outcome.NewSize / 1048576.0:N1} MB " +
                          $"({outcome.NewSize * 100.0 / outcome.OriginalSize:0}%) in {elapsed.TotalMinutes:0.0} min{(outcome.Note is null ? "" : $"; {outcome.Note}")}");
                 break;

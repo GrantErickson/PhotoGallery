@@ -435,6 +435,28 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_date_set_on_one_computer_is_everyones_and_is_written_where_it_was_waiting()
+    {
+        var (main, laptop, a, _) = await TwoComputersAsync();
+        var set = MediaRepository.ToUnix(new DateTime(2011, 9, 24, 15, 30, 0));
+
+        new DateRepository(laptop.Database).SetDates([new DateChange(a.Id, set)]);
+        await SyncAllAsync(laptop, main);
+        var got = main.Media.Get(a.Id)!;
+        Assert.Equal((set, DateSource.Set, DateWrite.Waiting, a.DateTaken), (got.DateTaken, got.DateSource, got.DateWrite, got.DateBefore));
+
+        // The computer in charge writes it into the file; reading the file's name alone elsewhere doesn't undo it.
+        Assert.True(new DateRepository(main.Database).Finish(a.Id, set, DateWrite.None));
+        Add(laptop, @"2024\a.jpg", weakly: true, change: i => (i.DateTaken, i.DateSource) = (MediaRepository.ToUnix(new DateTime(2024, 1, 1)), DateSource.FileName));
+        await SyncAllAsync(main, laptop);
+        foreach (var computer in new[] { main, laptop })
+        {
+            got = computer.Media.Get(a.Id)!;
+            Assert.Equal((set, DateSource.Set, DateWrite.None), (got.DateTaken, got.DateSource, got.DateWrite));
+        }
+    }
+
+    [Fact]
     public async Task Whether_a_file_is_on_the_disk_is_each_computers_own()
     {
         var (main, laptop, a, _) = await TwoComputersAsync();

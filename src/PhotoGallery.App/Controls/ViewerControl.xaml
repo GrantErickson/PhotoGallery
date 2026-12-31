@@ -285,6 +285,8 @@
                 <StackPanel Spacing="2">
                     <TextBlock Text="Taken" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     <TextBlock x:Name="TakenText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
+                    <HyperlinkButton x:Name="ChangeDateLink" Padding="0" FontSize="12" Content="Change the date…" Click="OnChangeDate"
+                                     ToolTipService.ToolTip="When it was taken, if the camera's clock was wrong or it has no date: also written into the file" />
                 </StackPanel>
                 <StackPanel Spacing="2">
                     <TextBlock Text="File" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

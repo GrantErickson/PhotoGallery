@@ -1116,13 +1116,22 @@ public sealed partial class ViewerControl : UserControl
         App.MainWindow.NavigateFromViewer(() => App.MainWindow.Navigate(typeof(PhotoGallery.App.Pages.MapPage), request));
     }
 
-    /// <summary>An estimated location: how close it should be, and when the photo it came from was taken; or that it was removed.</summary>
     /// <summary>Where the date came from, when it isn't the file's own.</summary>
     private static string DateNote(MediaItem item)
     {
         var from = item.DateFromId is { } id ? S.Media.Get(id)?.FileName : null;
         return item.DateSource switch
         {
+            DateSource.Set => "  (changed here" +
+                              (item.DateBefore is { } before
+                                  ? $"; it was {DateTime.UnixEpoch.AddSeconds(before).ToString("MMMM d, yyyy  h:mm tt", CultureInfo.CurrentCulture)}"
+                                  : "") +
+                              item.DateWrite switch
+                              {
+                                  DateWrite.Waiting => "; being written into the file",
+                                  DateWrite.CantWrite => "; kept in Photo Gallery only: the file can't hold it",
+                                  _ => "",
+                              } + ")",
             DateSource.FileModified => "  (the file's date: it has none of its own)",
             DateSource.EstimatedFromCopy => from is null ? "  (estimated: a copy of a photo with its date)" : $"  (estimated: a copy of {from}, which has its date)",
             DateSource.EstimatedFromNeighbours => from is null ? "  (estimated: between the photos numbered next to it)" : $"  (estimated: between the photos numbered next to it, like {from})",
@@ -1160,6 +1169,22 @@ public sealed partial class ViewerControl : UserControl
         if (size == 0) return "at the same time";
         var amount = size switch { 1 => "a minute", 60 => "an hour", _ => $"{size} minutes" };
         return $"{amount} {(minutes > 0 ? "later" : "earlier")}";
+    }
+
+    private async void OnChangeDate(object sender, RoutedEventArgs e)
+    {
+        if (_current is not { } item) return;
+        ChangeDateLink.IsEnabled = false;
+        try
+        {
+            if (!await ChangingDates.ChangeAsync(XamlRoot, [item.Id])) return;
+            _changed = true; // the gallery reloads to put it where it now belongs
+            if (_current?.Id == item.Id) ShowAgain(item.Id);
+        }
+        finally
+        {
+            ChangeDateLink.IsEnabled = true;
+        }
     }
 
     private void OnRemoveEstimate(object sender, RoutedEventArgs e)

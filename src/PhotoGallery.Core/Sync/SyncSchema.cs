@@ -31,7 +31,7 @@ internal sealed record SyncTable(string Name, string[] Key, string[] Columns, st
 public static class SyncSchema
 {
     /// <summary>SyncState rows each computer keeps for itself (before <see cref="Shared"/>, which uses it).</summary>
-    internal static readonly string[] LocalStates = ["TranscribingNow", "CompressionStaged", "MetadataVersion", "UndatedVersion"];
+    internal static readonly string[] LocalStates = ["TranscribingNow", "CompressionStaged", "DateStaged", "MetadataVersion", "UndatedVersion"];
 
     /// <summary>
     /// The shared tables, with their path columns (translated by <see cref="SyncPaths"/>), for SyncState which rows stay on

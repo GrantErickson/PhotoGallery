@@ -25,6 +25,23 @@ works out live in its own database.
     (*Camera Roll\2001*) has the last word. Tried on photos with dates, by hiding them: numbered neighbours were within
     a day 99.6% of the time. Photos that only look alike, and locations, were no guide, so they aren't used.
   - The viewer's details say where a date came from. Estimates are never written to the files.
+- **Change a date that's wrong**: *Change the date…* under the date in the viewer's details, or select photos ›
+  *Date*:
+  - **Move them all by the same amount**, for a camera whose clock was wrong: give the right date and time for the
+    first of them, and the rest keep their order and the time between them.
+  - **Give them all the same date**, for scans or a clock that was never set: they keep their order, a second apart.
+  - A Live Photo's video moves with its photo. *Put back* gives them the dates they had before.
+  - The new date wins over the file's own, goes to your other computers, moves the photo in the timeline, and
+    approximate locations are worked out again for it.
+  - **It's written into the file too**, so other apps see it (Explorer does): JPEG, HEIC, PNG, TIFF and raw
+    photos, and MOV and MP4 videos. Only the date's bytes change, in place where the file has a date already (a few
+    dozen bytes), and the file keeps its modified date. A photo without one gets it added: a scan's JPEG or PNG grows
+    by a few hundred bytes. A PNG also gets it as XMP, which is where Windows looks. Each file is checked after: if
+    anything else in it reads differently (size, camera, location, its Live Photo video), it's put back as it was and
+    the date is kept in Photo Gallery only, as it is for other kinds (AVI, BMP…). The viewer's details say which.
+  - In a shared library the computer in charge writes the files, as it has them all, so two computers never change one
+    file at once. OneDrive then uploads each changed file again.
+  - Dates go from 1900 to now: outside that, a date read from a file is taken for a clock that was never set.
 - **Adjustable tiles** (slider or Ctrl+mouse wheel), cropped around faces. Video tiles play a preview in place.
 - **Stars without opening a photo**: right-click a photo (or a selection) › Rate › ★ to ★★★★★ or Clear rating, or
   press 1–5 (0 clears) on the selected photos.
@@ -323,7 +340,7 @@ works out live in its own database.
 - **One computer is in charge** of the jobs only one should do:
   - removing photos that are gone;
   - OneDrive's people and tags, and publishing;
-  - place names, compressing videos, and estimating dates and locations.
+  - place names, compressing videos, writing changed dates into the files, and estimating dates and locations.
 
   It has to have every photo downloaded ("Always keep on this device"). Any computer adds new photos and works on the
   ones it has. *Put this computer in charge*, in Settings, hands the job over.

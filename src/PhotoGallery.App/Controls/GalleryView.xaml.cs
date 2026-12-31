@@ -1701,6 +1701,12 @@ public sealed partial class GalleryView : UserControl
 
     private void OnCompressSelection(object sender, RoutedEventArgs e) => _ = Compressing.QueueAsync(XamlRoot, SelectedIds());
 
+    private async void OnChangeDates(object sender, RoutedEventArgs e)
+    {
+        if (await ChangingDates.ChangeAsync(XamlRoot, SelectedIds()))
+            _ = ReloadAsync(keepPosition: true); // they move in the timeline
+    }
+
     private int CountVideos(IReadOnlyCollection<long> ids)
     {
         var chosen = ids as ISet<long> ?? ids.ToHashSet();

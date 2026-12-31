@@ -14,11 +14,12 @@ namespace PhotoGallery.Core.Data;
 public sealed class LocationRepository(GalleryDatabase database)
 {
     /// <summary>
-    /// Times that line up with other photos': the camera's own clock (EXIF), or an iPhone video's (local wall clock).
+    /// Times that line up with other photos': the camera's own clock (EXIF), an iPhone video's (local wall clock), or one
+    /// set by hand (a wrong clock put right).
     /// Dates from file names (often when a picture was saved, not taken) and other videos' (UTC, read in this PC's
     /// zone) can be hours out. The clock must be one that's set for you, too (<see cref="TrustedClocks"/>).
     /// </summary>
-    private const string TrustedTime = "(m.DateSource = 3 OR m.DateSource = 2 AND m.CameraMake = 'Apple')";
+    private const string TrustedTime = "(m.DateSource IN (3, 7) OR m.DateSource = 2 AND m.CameraMake = 'Apple')";
 
     /// <summary>
     /// Estimates a location for every photo and video without one of its own (screenshots aside), and drops estimates

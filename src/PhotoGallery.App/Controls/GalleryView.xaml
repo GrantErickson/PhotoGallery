@@ -189,6 +189,8 @@
                         </MenuFlyout>
                     </AppBarButton.Flyout>
                 </AppBarButton>
+                <AppBarButton Icon="Calendar" Label="Date" Click="OnChangeDates"
+                              ToolTipService.ToolTip="Change when they were taken: move them all by the same amount, or give them one date. Also written into the files" />
                 <AppBarButton x:Name="CompressButton" Icon="Video" Label="Compress" Click="OnCompressSelection" Visibility="Collapsed"
                               ToolTipService.ToolTip="Make the selected videos smaller where they are, keeping their date, place and other details" />
                 <AppBarButton Icon="Map" Label="Map">

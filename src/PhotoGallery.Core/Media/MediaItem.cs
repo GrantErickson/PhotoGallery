@@ -17,6 +17,12 @@ public sealed class MediaItem
     public DateSource DateSource { get; set; }
     /// <summary>The photo an estimated date was taken from (a copy's original, or the nearer numbered neighbour).</summary>
     public long? DateFromId { get; set; }
+    /// <summary>A date set by hand (<see cref="DateSource.Set"/>): the one it had before it was first changed.</summary>
+    public long? DateBefore { get; set; }
+    public int? UtcOffsetBefore { get; set; }
+    public DateSource? DateSourceBefore { get; set; }
+    /// <summary>Whether a date set by hand is in the file yet.</summary>
+    public DateWrite DateWrite { get; set; }
     public int Width { get; set; }
     public int Height { get; set; }
     public int Orientation { get; set; }

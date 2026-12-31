@@ -478,6 +478,15 @@ public sealed class GalleryDatabase
             Edited       INTEGER NOT NULL
         );
         """,
+        // v29: dates set by hand (DateSource 7, DateRepository.SetDates): the date, offset and source each had before it
+        // was first changed, and whether the new one is in the file yet (Media.DateWrite: 1 waiting, 2 can't be).
+        """
+        ALTER TABLE Media ADD COLUMN DateBefore INTEGER;
+        ALTER TABLE Media ADD COLUMN UtcOffsetBefore INTEGER;
+        ALTER TABLE Media ADD COLUMN DateSourceBefore INTEGER;
+        ALTER TABLE Media ADD COLUMN DateWrite INTEGER NOT NULL DEFAULT 0;
+        CREATE INDEX IX_Media_DateWrite ON Media(DateWrite) WHERE DateWrite = 1;
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>
