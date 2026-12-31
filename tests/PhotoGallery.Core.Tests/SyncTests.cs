@@ -862,6 +862,8 @@ public sealed class SyncTests : IDisposable
         // The computer's next file is 3.
         var old = WriteOldChangeFiles(main.Id, main.Replica.Base, a, b);
         File.WriteAllText(Path.Combine(old, "~000000003.jsonl.partial"), "{"); // from a crash while writing
+        File.SetAttributes(Path.Combine(old, "000000001.jsonl"), FileAttributes.ReadOnly);
+        new DirectoryInfo(old).Attributes |= FileAttributes.ReadOnly; // as OneDrive can leave them
         using (var db = main.Database.Open()) db.Execute("INSERT OR REPLACE INTO _SyncMeta (Key, Value) VALUES ('NextFile', 3)");
 
         main.Media.SetUtilityOverride([a.Id], true);

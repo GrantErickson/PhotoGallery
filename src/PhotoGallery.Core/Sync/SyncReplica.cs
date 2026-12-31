@@ -423,8 +423,14 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
         // The old ones go, as far as OneDrive lets them now (it can hold a file or the folder a while): the rest next time.
         try
         {
-            foreach (var path in Directory.EnumerateFiles(dir)) File.Delete(path); // half-written ones from crashes too
-            Directory.Delete(dir);
+            foreach (var path in Directory.EnumerateFiles(dir)) // half-written ones from crashes too
+            {
+                File.SetAttributes(path, File.GetAttributes(path) & ~FileAttributes.ReadOnly);
+                File.Delete(path);
+            }
+            var info = new DirectoryInfo(dir);
+            info.Attributes &= ~FileAttributes.ReadOnly; // OneDrive can mark the emptied folder so, and then it can't go
+            info.Delete();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
         {
