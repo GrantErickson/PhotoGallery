@@ -33,13 +33,36 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
     /// <summary>For tests: runs after this computer's changes are written and before the others' are read.</summary>
     internal Action? BeforeReading { get; set; }
 
-    /// <summary>Hears each change file taken in from the other computers, with how many have been so far in this sync.</summary>
-    public Action<int>? FileTakenIn { get; set; }
+    /// <summary>Hears each batch of changes taken in from the other computers, with how many have been so far in this sync.</summary>
+    public Action<int>? BatchTakenIn { get; set; }
+
+    /// <summary>
+    /// A change file this big gets no more batches: the next starts a new one. (One also starts after a full copy
+    /// includes some of the file, so the old one can go once everyone has read it.) Settable for tests.
+    /// </summary>
+    internal static long ChangeFileMax { get; set; } = 16L << 20;
 
     private readonly SemaphoreSlim _gate = new(1, 1);
     private DateTimeOffset _computerWritten;
+    private (string? Path, long Included) _copySeen;
+    private string? _writer;
 
     private SyncPaths Paths => database.Paths;
+
+    /// <summary>
+    /// This database on this computer, as the batches it writes say: a copy of the disk on another computer (which would
+    /// otherwise write as the same computer) is another writer.
+    /// </summary>
+    internal string Writer => _writer ??= Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Encoding.UTF8.GetBytes($"{Environment.MachineName}|{Path.GetFullPath(database.Path).ToUpperInvariant()}")))[..12];
+
+    /// <summary>Whether <paramref name="other"/> is this library's folder: it says so, or this computer has a folder in it.</summary>
+    public bool Belongs(LibraryFolder other)
+    {
+        using var db = database.Open();
+        if (!SyncSchema.IsEnabled(db) || Meta<string>(db, null, "Computer") is not { } me) return false; // never shared
+        return other.ReadLibrary() is { } info ? info.Library == BaseStamp(db, null).ToString() : Directory.Exists(other.ComputerFolder(me));
+    }
 
     // ---------- This computer ----------
 
@@ -120,19 +143,26 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
     /// </summary>
     public void StartSharing(string? name = null)
     {
+        string library;
         using (var db = database.Open())
         using (var tx = db.BeginTransaction())
         {
             var me = EnableIn(db, tx, name);
-            SetMeta(db, tx, "Base", new Stamp(Now(), me).ToString());
+            library = new Stamp(Now(), me).ToString();
+            SetMeta(db, tx, "Base", library);
             ComputerInCharge.Take(db, tx);
             db.Execute("DELETE FROM _SyncLog", transaction: tx); // all of it is in the full copy
             tx.Commit();
         }
-        folder.EnsureReadme();
-        Directory.CreateDirectory(folder.Changes(Id));
+        folder.WriteLibrary(library);
         WriteComputerInfo(force: true);
     }
+
+    /// <summary>
+    /// The folder was in the first format (moved here by the computer in charge): says which library it is, in this
+    /// format. Each computer moves its own change files into the new kind when it next writes.
+    /// </summary>
+    public void UpdateFormat() => folder.WriteLibrary(Base.ToString());
 
     /// <summary>Writes what changed here, then takes in what changed on the other computers.</summary>
     public async Task<SyncResult> SyncAsync(CancellationToken ct = default)
@@ -144,7 +174,7 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
             WriteChanges(result);
             BeforeReading?.Invoke();
             ReadChanges(result, ct);
-            WriteComputerInfo(force: result.Written > 0 || result.FilesRead > 0);
+            WriteComputerInfo(force: result.Written > 0 || result.BatchesRead > 0);
             return result;
         }
         finally { _gate.Release(); }
@@ -183,21 +213,17 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
     private void WriteChanges(SyncResult result)
     {
         string me;
-        long next;
+        bool any;
         using (var db = database.Open())
         {
             me = ComputerId(db, null);
-            next = Meta<long?>(db, null, "NextFile") ?? 1;
+            any = db.ExecuteScalar<long>("SELECT EXISTS (SELECT 1 FROM _SyncLog)") == 1;
         }
-        // Files here with numbers this computer hasn't reached: another computer copied from this one's disk writes as it.
-        if (folder.ChangeFileNumbers(me) is [.., var highest] && highest >= next)
-        {
-            me = TakeNewId(me, next);
-            next = 1;
-        }
-        CleanPartials(folder.Changes(me));
+        MoveOldChangeFiles(me);
+        if (!any) return;
+        var target = PrepareChangeFile(ref me); // before any line: it may make this computer another
 
-        ChangeFileWriter? writer = null;
+        ChangeLogWriter? writer = null;
         try
         {
             var updates = new List<StampUpdate>();
@@ -216,7 +242,7 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
                 {
                     if (!tables.TryGetValue(group.Key.Tbl, out var table)) continue; // not shared (any more)
                     if (BuildLine(db, tx, table, group.Key.Pk, group.ToList(), me, @base, out var update) is not { } line) continue;
-                    writer ??= new ChangeFileWriter(folder.Changes(me), next, me);
+                    writer ??= new ChangeLogWriter(target.Path, target.First, me, target.Create);
                     writer.Write(line);
                     updates.Add(update);
                     maxClock = Math.Max(maxClock, Math.Max(line.At, line.Times?.Values.DefaultIfEmpty().Max() ?? 0));
@@ -224,7 +250,8 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
             }
             if (upTo == 0) return;
 
-            if (writer is not null) writer.Complete();
+            long length = 0;
+            if (writer is not null) length = writer.Commit(target.Next, Writer);
             using (var db = database.Open())
             using (var tx = db.BeginTransaction())
             {
@@ -232,8 +259,10 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
                 db.Execute("DELETE FROM _SyncLog WHERE Seq <= @upTo", new { upTo }, tx);
                 if (writer is not null)
                 {
-                    SetMeta(db, tx, "NextFile", next + 1);
-                    SetMeta(db, tx, $"Read:{me}", next);
+                    SetMeta(db, tx, "NextFile", target.Next + 1);
+                    SetMeta(db, tx, $"Read:{me}", target.Next);
+                    SetMeta(db, tx, "Segment", target.First);
+                    SetMeta(db, tx, "SegmentEnd", length);
                     SetMeta(db, tx, "Seen", Math.Max(Meta<long?>(db, tx, "Seen") ?? 0, maxClock));
                 }
                 tx.Commit();
@@ -244,10 +273,82 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
     }
 
     /// <summary>
-    /// This computer's folder has files it didn't write: it was copied from another computer's disk, which still writes
-    /// as the same computer. This one takes a new id (and reads the other's later files as another computer's).
+    /// Where this computer's next batch goes: <see cref="Path"/>, a change file starting at batch <see cref="First"/>
+    /// (a new one when <see cref="Create"/>), as batch <see cref="Next"/>.
     /// </summary>
-    private string TakeNewId(string old, long next)
+    private sealed record ChangeTarget(string Path, long First, bool Create, long Next);
+
+    /// <summary>
+    /// Settles where this computer's next batch goes. It's added to the change file it wrote last, ending where its last
+    /// batch did (anything after that is a batch cut short by a crash, which no one took in). A new file starts when the
+    /// newest full copy includes some of that one, when it's grown to <see cref="ChangeFileMax"/>, or when the newest
+    /// file isn't one this computer knows it wrote (a crash just after starting it, a moved folder, a rebuild). A batch
+    /// there that this database wrote but didn't note (a crash just after writing it) counts as written; one written by
+    /// another copy of this database (a disk copied to another computer) makes this one another computer.
+    /// </summary>
+    private ChangeTarget PrepareChangeFile(ref string me)
+    {
+        long next, recorded, recordedEnd;
+        using (var db = database.Open())
+        {
+            next = Meta<long?>(db, null, "NextFile") ?? 1;
+            recorded = Meta<long?>(db, null, "Segment") ?? 0;
+            recordedEnd = Meta<long?>(db, null, "SegmentEnd") ?? 0;
+        }
+        var files = folder.ChangeFiles(me);
+        if (files.Count == 0) return new ChangeTarget(folder.ChangeFile(me, next), next, Create: true, next);
+
+        var (first, path) = files[^1];
+        var ours = first == recorded && !path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
+        var read = ChangeLogReader.Read(path, ours ? recordedEnd : 0, next - 1);
+        var end = read.End;
+        var last = read.LastBatch > 0 ? read.LastBatch : ours ? next - 1 : first - 1;
+        if (last == next && read.LastWriter == Writer)
+        {
+            Log.Info($"Sync: batch {next} was written to {Path.GetFileName(path)} just before Photo Gallery last stopped; it counts as written");
+            using var db = database.Open();
+            using var tx = db.BeginTransaction();
+            SetMeta(db, tx, "NextFile", next + 1);
+            SetMeta(db, tx, $"Read:{me}", next);
+            SetMeta(db, tx, "Segment", first);
+            SetMeta(db, tx, "SegmentEnd", end);
+            tx.Commit();
+            next++;
+            ours = !path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
+        }
+        else if (last >= next)
+        {
+            me = TakeNewId(me, next, recorded, recordedEnd);
+            return new ChangeTarget(folder.ChangeFile(me, 1), 1, Create: true, 1);
+        }
+        else if (last < next - 1)
+            Log.Error($"Sync: {Path.GetFileName(path)} ends at batch {last}, not {next - 1} as this computer wrote it; going on in a new file");
+
+        // What's after the last whole batch was cut short: no one took it in.
+        if (ours && !path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) && end >= 0 && new FileInfo(path).Length > end)
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read | FileShare.Delete))
+                file.SetLength(end);
+
+        var roll = !ours || last < next - 1 || new FileInfo(path).Length >= ChangeFileMax || IncludedInLatestCopy(me) >= first;
+        return roll ? new ChangeTarget(folder.ChangeFile(me, next), next, Create: true, next) : new ChangeTarget(path, first, Create: false, next);
+    }
+
+    /// <summary>The last batch of this computer's the newest full copy includes (read again only when there's a new copy).</summary>
+    private long IncludedInLatestCopy(string me)
+    {
+        if (LatestCopy(folder) is not { } latest) return 0;
+        if (_copySeen.Path != latest)
+            try { _copySeen = (latest, ReadManifest(latest).Includes.GetValueOrDefault(me)); }
+            catch (Exception e) when (e is IOException or JsonException or InvalidDataException) { return 0; }
+        return _copySeen.Included;
+    }
+
+    /// <summary>
+    /// This computer's change file has a batch another copy of this database wrote: it was copied from another computer's
+    /// disk, which still writes as the same computer. This one takes a new id (and reads the other's later batches as
+    /// another computer's).
+    /// </summary>
+    private string TakeNewId(string old, long next, long segment, long segmentEnd)
     {
         using var db = database.Open();
         using var tx = db.BeginTransaction();
@@ -255,17 +356,68 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
         var id = NewComputerId(name);
         SetMeta(db, tx, "Computer", id);
         SetMeta(db, tx, $"Read:{old}", next - 1);
+        if (segment > 0) SetMeta(db, tx, $"At:{old}", $"{segment}:{segmentEnd}"); // where this one's last batch ends there
         SetMeta(db, tx, "NextFile", 1);
+        db.Execute("DELETE FROM _SyncMeta WHERE Key IN ('Segment', 'SegmentEnd')", transaction: tx);
         tx.Commit();
         Log.Info($"Sync: another computer writes as {old} (this one was copied from it); this one is now {id}");
         return id;
     }
 
-    private static void CleanPartials(string changes)
+    /// <summary>
+    /// The first format's change files this computer still has (one per batch, in <c>changes\</c>) go into compressed
+    /// change files of the new kind, each run of numbers one after another into one, batch numbers kept: what the others
+    /// have read of them stays as it was. Only this computer moves its own.
+    /// </summary>
+    private void MoveOldChangeFiles(string me)
     {
-        if (!Directory.Exists(changes)) return;
-        foreach (var path in Directory.EnumerateFiles(changes).Where(LibraryFolder.IsPartial))
-            try { File.Delete(path); } catch (IOException) { }
+        var dir = folder.OldChanges(me);
+        if (!Directory.Exists(dir)) return;
+        var old = folder.OldChangeFiles(me);
+        var runs = new List<List<(long Number, string Path)>>();
+        foreach (var file in old)
+        {
+            if (runs.Count == 0 || runs[^1][^1].Number + 1 != file.Number) runs.Add([]);
+            runs[^1].Add(file);
+        }
+        foreach (var run in runs)
+        {
+            var first = run[0].Number;
+            var target = folder.ChangeFile(me, first) + ".gz";
+            if (File.Exists(target)) continue; // moved before, and the old ones not deleted
+            var temp = Path.Combine(folder.ComputerFolder(me), $"~{Path.GetFileName(target)}.partial");
+            using (var file = File.Create(temp))
+            using (var gzip = new System.IO.Compression.GZipStream(file, System.IO.Compression.CompressionLevel.Optimal))
+            using (var json = new Utf8JsonWriter(gzip, new JsonWriterOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping }))
+            {
+                void EndLine() { json.Flush(); json.Reset(); gzip.WriteByte((byte)'\n'); }
+                json.WriteStartObject();
+                json.WriteNumber("segment", first);
+                json.WriteString("computer", me);
+                json.WriteNumber("format", LibraryFolder.Format);
+                json.WriteString("made", Stamp.Time(Now()));
+                json.WriteEndObject();
+                EndLine();
+                foreach (var (number, path) in run)
+                {
+                    if (OldChangeFileReader.Read(path) is not { } content || content.Number != number)
+                        throw new InvalidDataException($"{path} can't be read, so this computer's old change files weren't moved");
+                    foreach (var line in content.Lines) { ChangeLineJson.Write(json, line); EndLine(); }
+                    json.WriteStartObject();
+                    json.WriteNumber("batch", number);
+                    json.WriteNumber("changes", content.Lines.Count);
+                    json.WriteString("written", Stamp.Time(Now()));
+                    json.WriteString("writer", Writer);
+                    json.WriteEndObject();
+                    EndLine();
+                }
+            }
+            File.Move(temp, target);
+        }
+        foreach (var (_, path) in old) File.Delete(path);
+        foreach (var leftover in Directory.EnumerateFiles(dir)) File.Delete(leftover); // half-written ones from crashes
+        Directory.Delete(dir);
+        if (old.Count > 0) Log.Info($"Sync: this computer's {old.Count:N0} change files of the first format went into {runs.Count:N0} of the new kind");
     }
 
     /// <summary>
@@ -407,40 +559,77 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
         string me;
         long ownLast;
         Dictionary<string, long> positions;
+        Dictionary<string, string> hints;
         using (var db = database.Open())
         {
             me = ComputerId(db, null);
             ownLast = (Meta<long?>(db, null, "NextFile") ?? 1) - 1;
             positions = db.Query<(string Key, long Value)>("SELECT Key, Value FROM _SyncMeta WHERE Key LIKE 'Read:%'")
                 .ToDictionary(r => r.Key[5..], r => r.Value, StringComparer.Ordinal);
+            hints = db.Query<(string Key, string Value)>("SELECT Key, Value FROM _SyncMeta WHERE Key LIKE 'At:%'")
+                .ToDictionary(r => r.Key[3..], r => r.Value, StringComparer.Ordinal);
         }
         foreach (var computer in folder.ComputerIds().Order(StringComparer.Ordinal))
         {
             var position = positions.GetValueOrDefault(computer);
-            // This computer's own files only after it was rebuilt from a copy that didn't have them all.
+            // This computer's own changes only after it was rebuilt from a copy that didn't have them all.
             if (computer == me && position >= ownLast) continue;
+            var files = folder.ChangeFiles(computer);
+            if (files.Count == 0) continue;
+            // Where in which file the last batch taken in ended, so a file being added to isn't read from its start each time.
+            var (hintFirst, hintEnd) = hints.TryGetValue(computer, out var hint) && hint.Split(':') is [var hintedFirst, var hintedEnd] &&
+                                       long.TryParse(hintedFirst, out var hf) && long.TryParse(hintedEnd, out var he) ? (hf, he) : (0L, 0L);
             while (true)
             {
                 ct.ThrowIfCancellationRequested();
+                var index = files.FindLastIndex(file => file.First <= position + 1);
+                if (index < 0)
+                {
+                    result.Behind.Add(computer); // its batches up to its first file here are gone: let go once a copy had them
+                    break;
+                }
+                var (first, path) = files[index];
+                var from = first == hintFirst && hintEnd > 0 ? hintEnd : 0;
+                var gap = false;
+                ChangeLogRead read;
+                try
+                {
+                    read = ChangeLogReader.Read(path, from, position, batch =>
+                    {
+                        if (batch.Number != position + 1) { gap = true; return false; }
+                        if (computer == me && batch.Number > ownLast) return false;
+                        Apply(batch.Lines, computer, batch.Number, $"{first}:{batch.End}", result);
+                        (position, hintFirst, hintEnd) = (batch.Number, first, batch.End);
+                        result.BatchesRead++;
+                        BatchTakenIn?.Invoke(result.BatchesRead);
+                        return true;
+                    });
+                }
+                catch (IOException e)
+                {
+                    Log.Info($"Sync: {path} can't be read now ({e.Message}); next time");
+                    break;
+                }
+                if (read.NewerFormat) { result.NewerFormat.Add(computer); break; }
+                if (read.Computer is { } says && says != computer)
+                {
+                    Log.Error($"Sync: {path} says it's {says}'s; left alone");
+                    break;
+                }
+                if (gap && from > 0)
+                {
+                    (hintFirst, hintEnd) = (0, 0); // where it last ended isn't where the next batch starts: from the file's start
+                    continue;
+                }
+                if (gap || read.Problem is not null)
+                {
+                    Log.Error($"Sync: {path} {(gap ? $"doesn't go on from batch {position}" : read.Problem)}; reading {computer}'s changes waits");
+                    break;
+                }
                 if (computer == me && position >= ownLast) break;
-                var path = folder.ChangeFile(computer, position + 1);
-                if (path is null)
-                {
-                    if (folder.ChangeFileNumbers(computer) is [var first, ..] && first > position + 1) result.Behind.Add(computer);
-                    break;
-                }
-                var content = ChangeFileReader.Read(path);
-                if (content is null) break; // not all here yet: next time
-                if (content.Format > LibraryFolder.Format) { result.NewerFormat.Add(computer); break; }
-                if (content.Computer != computer || content.Number != position + 1)
-                {
-                    Log.Error($"Sync: {path} says it's {content.Computer}'s file {content.Number}; left alone");
-                    break;
-                }
-                Apply(content.Lines, computer, position + 1, result);
-                position++;
-                result.FilesRead++;
-                FileTakenIn?.Invoke(result.FilesRead);
+                // On to its next file once this one's batches are all here and taken in (else the rest is on its way).
+                if (index + 1 < files.Count && files[index + 1].First == position + 1) continue;
+                break;
             }
         }
     }
@@ -469,11 +658,12 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
     }
 
     /// <summary>
-    /// Merges one change file's lines (a batch per transaction; the last one records that the file was taken in, so a
-    /// file cut short by a crash is simply taken in again). Quietly (not noted as changes made here), with foreign keys
-    /// off: rows come in the order they were changed, so a photo can come before its folder.
+    /// Merges one batch's lines (<see cref="BatchSize"/> per transaction; the last one records that the batch was taken
+    /// in, and <paramref name="at"/>, where in which file it ended, so one cut short by a crash is simply taken in again).
+    /// Quietly (not noted as changes made here), with foreign keys off: rows come in the order they were changed, so a
+    /// photo can come before its folder.
     /// </summary>
-    private void Apply(List<ChangeLine> lines, string computer, long number, SyncResult result)
+    private void Apply(List<ChangeLine> lines, string computer, long number, string at, SyncResult result)
     {
         var chunks = lines.Chunk(BatchSize).ToList();
         if (chunks.Count == 0) chunks.Add([]);
@@ -495,7 +685,11 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
                     seen = Math.Max(seen, Math.Max(line.At, line.Times?.Values.DefaultIfEmpty().Max() ?? 0));
                 }
                 SetMeta(db, tx, "Seen", seen);
-                if (i == chunks.Count - 1) SetMeta(db, tx, $"Read:{computer}", number);
+                if (i == chunks.Count - 1)
+                {
+                    SetMeta(db, tx, $"Read:{computer}", number);
+                    SetMeta(db, tx, $"At:{computer}", at);
+                }
                 db.Execute("DELETE FROM _SyncQuiet", transaction: tx);
                 merge.Touched.Refresh(db, tx, result);
                 tx.Commit();

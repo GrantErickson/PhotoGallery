@@ -6,11 +6,13 @@ using PhotoGallery.Core.Sync;
 namespace PhotoGallery.App.Services;
 
 /// <summary>
-/// A library shared with other computers through a folder in OneDrive (Settings › Share this library). Writes what
-/// changed here once changes stop coming for a few seconds (or after a minute of them), takes in what the others wrote
-/// (watching the folder, and every minute), packs the thumbnails made here, and on the computer in charge writes a full
-/// copy every week. Only the copy of the app that does the background work syncs; another open on the same data reads
-/// the same database. Events are raised on background threads.
+/// A library shared with other computers through its folder in the library's photo folder in OneDrive
+/// (<see cref="LibraryFolder.FolderName"/>), so a computer with the photos has the library too: it's found there and
+/// used, or (on a new computer) joined, without anything to pick. Writes what changed here once changes stop coming for
+/// a few seconds (or after a minute of them), takes in what the others wrote (watching the folder, and every minute),
+/// packs the thumbnails made here, and on the computer in charge writes a full copy every week. Only the copy of the app
+/// that does the background work syncs; another open on the same data reads the same database. Events are raised on
+/// background threads.
 /// </summary>
 public sealed class SharingService(AppServices services)
 {
@@ -54,7 +56,7 @@ public sealed class SharingService(AppServices services)
     public string? Problem { get; private set; }
     /// <summary>This computer was away so long that changes it needed are gone: it has to be rebuilt from the newest copy.</summary>
     public bool NeedsRebuild { get; private set; }
-    /// <summary>This library is shared, but its folder isn't where this computer last had it (moved, most likely).</summary>
+    /// <summary>This library is shared, but its folder isn't in any of its photo folders here (yet: OneDrive may still be bringing it).</summary>
     public bool FolderMissing { get; private set; }
     public bool IsCopying { get; private set; }
 
@@ -65,44 +67,81 @@ public sealed class SharingService(AppServices services)
         using (var db = services.Database.Open()) shared = SyncSchema.IsEnabled(db);
         if (!shared) return;
         _inCharge = ComputerInCharge.IsThisComputer(services.Database); // also while the folder isn't found: no jobs that only the one in charge should do
-        if (services.Settings.SharedLibraryFolder is not { Length: > 0 } path)
-        {
-            Problem = "This library is shared, but this computer doesn't know the folder it's shared through.";
-            return;
-        }
-        var folder = new LibraryFolder(path);
-        if (!folder.IsHere)
-        {
-            // Writing to it now would start a new, empty library folder where the old one was.
-            FolderMissing = true;
-            Problem = $"This library is shared through {path}, but that folder isn't there. If it was moved, use Find the shared folder… to say where it is now.";
-            Log.Info($"Sharing: {path} isn't there, so the library isn't kept in step until it's found");
-            return;
-        }
-        Attach(folder);
+        TryAttach();
     }
 
     /// <summary>
-    /// The shared folder was moved: uses it from <paramref name="path"/>, once that's this library's folder (this
-    /// computer's own folder is in it).
+    /// Finds this library's folder in its photo folders and uses it. The first format kept it in a folder of its own: the
+    /// computer in charge moves that in with the photos (the others wait for OneDrive to show them it moved). Not found,
+    /// nothing is written: writing would start a new, empty library folder.
     /// </summary>
-    public void UseMovedFolder(string path)
+    private bool TryAttach()
     {
-        var folder = new LibraryFolder(path);
-        string? me;
-        using (var db = services.Database.Open()) me = db.ExecuteScalar<string?>("SELECT Value FROM _SyncMeta WHERE Key = 'Computer'");
-        if (me is null || !Directory.Exists(folder.ComputerFolder(me)))
-            throw new InvalidOperationException($"{path} isn't this library's folder: there's nothing from this computer in it.");
-        CloudFiles.Pin(path);
-        services.Settings.SharedLibraryFolder = path;
-        services.SaveSettings();
-        FolderMissing = false;
-        Problem = null;
-        Attach(folder);
-        Log.Info($"Sharing: the library's folder is {path} now");
-        Start();
-        StateChanged?.Invoke();
+        var roots = services.Settings.LibraryRoots;
+        var probe = new SyncReplica(services.Database, new LibraryFolder(""));
+        if (LibraryFolder.Find(roots) is { } found && probe.Belongs(found))
+        {
+            Attach(found);
+            return true;
+        }
+        if (services.Settings.SharedLibraryFolder is { Length: > 0 } old && !LibraryFolder.IsInside(old + Path.DirectorySeparatorChar) &&
+            new LibraryFolder(old) is { IsHere: true } first)
+        {
+            if (_inCharge)
+            {
+                try
+                {
+                    Attach(MoveInWithThePhotos(first));
+                    return true;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    if (Waiting($"The library's data couldn't be moved from {old} into {SuggestedFolder()}: {e.Message}. Trying again every minute."))
+                        Log.Error($"Sharing: couldn't move {old} into the photo folder; trying again every minute", e);
+                    return false;
+                }
+            }
+            if (Waiting($"The library's data is moving from {old} into {SuggestedFolder()}, done by the computer in charge. " +
+                        "This computer goes on once OneDrive shows it there."))
+                Log.Info($"Sharing: waiting for the computer in charge to move {old} into {SuggestedFolder()}; nothing is written meanwhile");
+            return false;
+        }
+        if (Waiting($"This library is shared, but none of its photo folders here has its \"{LibraryFolder.FolderName}\" folder. " +
+                    "If OneDrive is still bringing it, it's used once it's here. Otherwise, add the photo folder that has it (above)."))
+            Log.Info($"Sharing: no {LibraryFolder.FolderName} folder of this library's in {string.Join(", ", roots)}, so the library isn't kept in step until it's found");
+        return false;
     }
+
+    /// <summary>Not attached, for <paramref name="problem"/>: whether that's new (so it's logged once, not every minute).</summary>
+    private bool Waiting(string problem)
+    {
+        FolderMissing = true;
+        if (Problem == problem) return false;
+        Problem = problem;
+        return true;
+    }
+
+    /// <summary>
+    /// The computer in charge, with the library in the first format's folder of its own: moves that folder into the
+    /// photo folder (a move in OneDrive, so nothing is uploaded again) and says it's the new format there. Each computer
+    /// moves its own change files into the new kind when it next writes.
+    /// </summary>
+    private LibraryFolder MoveInWithThePhotos(LibraryFolder old)
+    {
+        var target = SuggestedFolder();
+        if (Directory.Exists(target)) throw new IOException($"{target} is there already");
+        Directory.Move(old.Root, target);
+        var folder = new LibraryFolder(target);
+        new SyncReplica(services.Database, folder).UpdateFormat();
+        CloudFiles.Pin(target);
+        services.Settings.SharedLibraryFolder = target;
+        services.SaveSettings();
+        _copyDue = true; // a copy of the new kind, so the old kind's pieces can go
+        Log.Info($"Sharing: the library's data moved from {old.Root} to {target}");
+        return folder;
+    }
+
+    private volatile bool _copyDue;
 
     private void Attach(LibraryFolder folder)
     {
@@ -110,18 +149,83 @@ public sealed class SharingService(AppServices services)
         _packs = new ThumbPacks(services.Database, folder, services.Paths.Thumbnails);
         services.Thumbnails.Shared = _packs.ReadAsync;
         _inCharge = ComputerInCharge.IsThisComputer(services.Database);
+        FolderMissing = false;
+        Problem = null;
+        if (!string.Equals(services.Settings.SharedLibraryFolder, folder.Root, StringComparison.OrdinalIgnoreCase))
+        {
+            services.Settings.SharedLibraryFolder = folder.Root;
+            services.SaveSettings();
+        }
+        if (!CloudFiles.IsPinned(folder.Root)) CloudFiles.Pin(folder.Root); // every computer keeps all of it on its disk
+    }
+
+    /// <summary>A shared library's folder was found in the photo folders of this computer's library, which isn't part of it.</summary>
+    public event Action<JoinOffer>? JoinOffered;
+
+    private readonly SemaphoreSlim _look = new(0);
+    private int _looking;
+
+    /// <summary>Looks for the library's folder (or one to join) now: a photo folder was added.</summary>
+    public void LookNow() => _look.Release();
+
+    /// <summary>
+    /// Until there's a library folder to use: looks every minute (and when asked) for this library's, or for a shared
+    /// library to offer joining, once.
+    /// </summary>
+    private async Task LookAsync()
+    {
+        var offered = false;
+        while (_replica is null)
+        {
+            await _look.WaitAsync(TimeSpan.FromMinutes(1));
+            try
+            {
+                bool shared;
+                using (var db = services.Database.Open()) shared = SyncSchema.IsEnabled(db);
+                if (shared)
+                {
+                    if (!TryAttach()) { StateChanged?.Invoke(); continue; }
+                    Log.Info($"Sharing: found the library's folder in {_replica!.Folder.Root}");
+                    StateChanged?.Invoke();
+                    Start();
+                    return;
+                }
+                if (!offered && OfferToJoin() is { } offer)
+                {
+                    offered = true;
+                    JoinOffered?.Invoke(offer);
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                Log.Error("Sharing: looking for the library's folder failed; again in a minute", e);
+            }
+        }
     }
 
     /// <summary>The copy of the app that does the background work: keeps the library in step from now on.</summary>
     public void Start()
     {
-        if (_replica is null || !services.OwnsBackgroundWork || Interlocked.Exchange(ref _started, 1) == 1) return;
+        if (!services.OwnsBackgroundWork) return;
+        if (_replica is null)
+        {
+            if (Interlocked.Exchange(ref _looking, 1) == 0) _ = Task.Run(LookAsync);
+            return;
+        }
+        if (Interlocked.Exchange(ref _started, 1) == 1) return;
         try
         {
             Directory.CreateDirectory(_replica.Folder.Computers);
-            _watcher = new FileSystemWatcher(_replica.Folder.Computers) { IncludeSubdirectories = true, NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size };
+            _me = _replica.Id;
+            // A change file grows as its computer adds batches (OneDrive writes what arrives into it).
+            _watcher = new FileSystemWatcher(_replica.Folder.Computers, "changes-*")
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.Size | NotifyFilters.LastWrite,
+            };
             _watcher.Created += (_, e) => Arrived(e.FullPath);
             _watcher.Renamed += (_, e) => Arrived(e.FullPath);
+            _watcher.Changed += (_, e) => Arrived(e.FullPath);
             _watcher.EnableRaisingEvents = true;
         }
         catch (Exception e) when (e is IOException or ArgumentException or UnauthorizedAccessException)
@@ -132,10 +236,13 @@ public sealed class SharingService(AppServices services)
     }
 
     private volatile bool _arrived;
+    private string? _me;
 
     private void Arrived(string path)
     {
-        if (LibraryFolder.IsPartial(path) || !path.Contains(Path.DirectorySeparatorChar + "changes" + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)) return;
+        if (LibraryFolder.IsPartial(path)) return;
+        // This computer's own file grows as it writes: nothing to take in.
+        if (_me is { } me && string.Equals(Path.GetFileName(Path.GetDirectoryName(path)), me, StringComparison.OrdinalIgnoreCase)) return;
         _arrived = true;
         _wake.Release();
     }
@@ -169,13 +276,14 @@ public sealed class SharingService(AppServices services)
                     _lastPack = packed >= PacksAtATime * ThumbPacks.PackSize ? DateTime.MinValue : DateTime.UtcNow;
                     if (packed > 0) Log.Info($"Sharing: {packed:N0} thumbnails packed for the other computers");
                 }
-                if (_inCharge && !IsCopying && (tidy || DateTime.UtcNow - _lastCopyCheck >= TimeSpan.FromHours(1)))
+                if (_inCharge && !IsCopying && (tidy || _copyDue || DateTime.UtcNow - _lastCopyCheck >= TimeSpan.FromHours(1)))
                 {
                     _lastCopyCheck = DateTime.UtcNow;
                     var folder = _replica!.Folder;
-                    if (tidy)
+                    if (tidy || _copyDue)
                     {
-                        Log.Info("Sharing: tidying up the shared folder, asked in Settings");
+                        Log.Info(tidy ? "Sharing: tidying up the shared folder, asked in Settings" : "Sharing: writing a full copy in the new format");
+                        _copyDue = false;
                         await WriteCopyAsync();
                     }
                     else if (SyncReplica.LatestCopyMade(folder) is not { } made || DateTimeOffset.UtcNow - made >= CopyEvery)
@@ -285,7 +393,7 @@ public sealed class SharingService(AppServices services)
         _lastSeq = 0;
         LastSynced = DateTimeOffset.Now;
         if (result.Written + result.Read > 0)
-            Log.Info($"Sharing: {result.Written:N0} changes written, {result.Read:N0} taken in from {result.FilesRead:N0} files");
+            Log.Info($"Sharing: {result.Written:N0} changes written, {result.Read:N0} taken in from {result.BatchesRead:N0} batches");
 
         if (result.Removed.Count > 0) services.ForgetRemoved(result.Removed);
         services.Thumbnails.Invalidate(result.Thumbnails);
@@ -362,22 +470,28 @@ public sealed class SharingService(AppServices services)
         return ComputerInCharge.Id(db, null);
     }
 
-    /// <summary>
-    /// Where a new shared library goes unless the user picks another: beside the app in OneDrive's Apps folder, where
-    /// PhotoGallery.bat install puts it for all the computers.
-    /// </summary>
+    /// <summary>The photo folder the library's own folder goes in: the first of its folders in OneDrive (or the first).</summary>
+    public string? PhotosFolder()
+    {
+        var roots = services.Settings.LibraryRoots;
+        var oneDrive = services.Settings.OneDriveRoot is { Length: > 0 } od ? Path.TrimEndingDirectorySeparator(od) + Path.DirectorySeparatorChar : null;
+        return roots.FirstOrDefault(r => oneDrive is not null && (r + Path.DirectorySeparatorChar).StartsWith(oneDrive, StringComparison.OrdinalIgnoreCase))
+               ?? roots.FirstOrDefault();
+    }
+
+    /// <summary>Where the library's own folder is (or goes): <see cref="LibraryFolder.FolderName"/> in <see cref="PhotosFolder"/>.</summary>
     public string SuggestedFolder() =>
-        services.Settings.OneDriveRoot is { Length: > 0 } oneDrive
-            ? Path.Combine(oneDrive, "Apps", "Photo Gallery", "Library")
-            : Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "Photo Gallery library");
+        Path.Combine(PhotosFolder() ?? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures), LibraryFolder.FolderName);
 
     /// <summary>
-    /// The first computer: shares this library through <paramref name="path"/> (a folder in OneDrive, empty or new), writes
-    /// the full copy the others join from, and is the one in charge.
+    /// The first computer: shares this library through its folder in the photo folder (<see cref="SuggestedFolder"/>),
+    /// writes the full copy the others join from, and is the one in charge.
     /// </summary>
-    public async Task StartSharingAsync(string path, IProgress<string>? progress = null)
+    public async Task StartSharingAsync(IProgress<string>? progress = null)
     {
         if (_replica is not null) throw new InvalidOperationException("This library is already shared.");
+        if (PhotosFolder() is null) throw new InvalidOperationException("The library has no photo folder to keep its data in yet: add one first.");
+        var path = SuggestedFolder();
         Directory.CreateDirectory(path);
         if (Directory.Exists(Path.Combine(path, "computers")) || Directory.Exists(Path.Combine(path, "copies")))
             throw new InvalidOperationException("A library is already shared in that folder. To use it here, join it instead.");
@@ -426,7 +540,10 @@ public sealed class SharingService(AppServices services)
         {
             Problem = null;
             Say("Starting to read the library…");
-            var computer = rebuild ? _replica?.Id : null;
+            // A computer that was in the library before (started afresh) carries on as the one it was, so what it last said
+            // in the folder doesn't hold the others back.
+            var computer = rebuild ? _replica?.Id : SameComputer(folder);
+            if (computer is not null && !rebuild) Log.Info($"Sharing: {computer} in the library's folder has this computer's name; joining as it");
             var clock = System.Diagnostics.Stopwatch.StartNew();
             await Task.Run(() => JoinedLibrary.PrepareAsync(services.Paths, folder, services.Database.Paths, computer: computer,
                 progress: new Reporter(Say)));
@@ -446,6 +563,13 @@ public sealed class SharingService(AppServices services)
             Volatile.Write(ref _joining, 0);
             StateChanged?.Invoke();
         }
+    }
+
+    /// <summary>The computer in the folder with this one's name, if there's one (and only one).</summary>
+    private static string? SameComputer(LibraryFolder folder)
+    {
+        var same = folder.ComputerIds().Where(id => string.Equals(folder.ReadComputer(id)?.Name, Environment.MachineName, StringComparison.OrdinalIgnoreCase)).ToList();
+        return same.Count == 1 ? same[0] : null;
     }
 
     private int _joining;
@@ -468,20 +592,28 @@ public sealed class SharingService(AppServices services)
         "again to use it.";
     // (At a first start it starts again by itself; from Settings, with Restart now, so nothing open is cut short.)
 
-    /// <summary>A library shared in OneDrive that a new computer (nothing indexed, not shared) could join instead of starting its own.</summary>
-    public sealed record JoinOffer(string Folder, string From);
+    /// <summary>
+    /// A library shared in one of this library's photo folders, which this one (not shared) could join. <see cref="Empty"/>:
+    /// nothing is indexed here yet, so joining loses nothing and needn't be asked.
+    /// </summary>
+    public sealed record JoinOffer(string Folder, string From, bool Empty);
 
     public JoinOffer? OfferToJoin()
     {
-        if (_replica is not null || FolderMissing || JoinedLibrary.IsPending(services.Paths) || services.Settings.RemoteOpenAtStart) return null;
+        if (_replica is not null || FolderMissing || JoinedLibrary.IsPending(services.Paths) || services.Settings.RemoteOpenAtStart || IsJoining) return null;
+        bool empty;
         using (var db = services.Database.Open())
-            if (SyncSchema.IsEnabled(db) || db.ExecuteScalar<long>("SELECT EXISTS (SELECT 1 FROM Media)") == 1) return null;
-        var folder = new LibraryFolder(SuggestedFolder());
+        {
+            if (SyncSchema.IsEnabled(db)) return null;
+            empty = db.ExecuteScalar<long>("SELECT EXISTS (SELECT 1 FROM Media)") == 0;
+        }
+        if (LibraryFolder.Find(services.Settings.LibraryRoots) is not { } folder) return null;
+        if (!empty && string.Equals(services.Settings.JoinDeclined, folder.Root, StringComparison.OrdinalIgnoreCase)) return null;
         try
         {
-            if (SyncReplica.LatestCopy(folder) is not { } copy) return null;
+            if (SyncReplica.LatestCopy(folder) is not { } copy) return null; // not all here yet: next time
             var by = SyncReplica.ReadManifest(copy).By;
-            return new JoinOffer(folder.Root, folder.ReadComputer(by)?.Name ?? "another computer");
+            return new JoinOffer(folder.Root, folder.ReadComputer(by)?.Name ?? "another computer", empty);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidDataException)
         {

@@ -39,7 +39,8 @@ public sealed class LibraryWatcher : IDisposable
 
     private void OnEvent(object sender, FileSystemEventArgs e)
     {
-        // Directory events and media files matter; ignore temp/sidecar churn.
+        // Directory events and media files matter; ignore temp/sidecar churn, and the shared library's own folder.
+        if (Sync.LibraryFolder.IsInside(e.FullPath)) return;
         if (MediaFormats.TryGetKind(e.FullPath, out _) || !Path.HasExtension(e.FullPath)) Poke();
     }
 

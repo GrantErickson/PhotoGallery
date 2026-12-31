@@ -419,14 +419,14 @@ public sealed partial class MainWindow : Window
             {
                 Content = new TextBlock
                 {
-                    Text = $"Photo Gallery on {offer.From} shares its library through your OneDrive, in {offer.Folder}.\n\n" +
+                    Text = $"Photo Gallery on {offer.From} keeps its library with the photos, in {offer.Folder}.\n\n" +
                            Services.SharingService.JoinExplanation,
                     TextWrapping = TextWrapping.Wrap,
                     IsTextSelectionEnabled = true,
                 },
             },
             PrimaryButtonText = "Join",
-            CloseButtonText = "Start a new library here",
+            CloseButtonText = "Keep this computer's own library",
             DefaultButton = ContentDialogButton.Primary,
         };
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return false;

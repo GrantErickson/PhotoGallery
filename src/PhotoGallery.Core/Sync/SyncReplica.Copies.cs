@@ -54,21 +54,23 @@ public sealed partial class SyncReplica
 
         var pieces = new List<CopyPiece>();
         var mediaBuckets = new Dictionary<long, string>();
-        foreach (var table in SyncSchema.Read(db, tx))
+        // Open for the whole copy: a piece has the rows of several tables (each line says which).
+        var writers = new Dictionary<(string Group, string Bucket), PieceWriter>();
+        try
         {
-            ct.ThrowIfCancellationRequested();
-            var born = db.Query<(string Pk, long? Born, string? BornBy)>("SELECT Pk, Born, BornBy FROM _SyncRows WHERE Tbl = @Name AND Born IS NOT NULL", new { table.Name }, tx)
-                .ToDictionary(r => r.Pk, r => new Stamp(r.Born!.Value, r.BornBy ?? ""), StringComparer.Ordinal);
-            var cells = db.Query<(string Pk, string Col, long Clock, string By)>("SELECT Pk, Col, Clock, By FROM _SyncCells WHERE Tbl = @Name", new { table.Name }, tx)
-                .GroupBy(c => c.Pk, StringComparer.Ordinal)
-                .ToDictionary(g => g.Key, g => g.ToDictionary(c => c.Col, c => new Stamp(c.Clock, c.By), StringComparer.Ordinal), StringComparer.Ordinal);
-            var only = table.Only is null ? "" : $" WHERE {string.Format(table.Only, $"\"{table.Name}\"")}"; // not rows each computer keeps
-            var count = db.ExecuteScalar<long>($"SELECT count(*) FROM \"{table.Name}\"{only}", transaction: tx);
-            var byMedia = table.Key[0] == "MediaId";
-
-            var writers = new Dictionary<string, PieceWriter>(StringComparer.Ordinal);
-            try
+            foreach (var table in SyncSchema.Read(db, tx))
             {
+                ct.ThrowIfCancellationRequested();
+                var born = db.Query<(string Pk, long? Born, string? BornBy)>("SELECT Pk, Born, BornBy FROM _SyncRows WHERE Tbl = @Name AND Born IS NOT NULL", new { table.Name }, tx)
+                    .ToDictionary(r => r.Pk, r => new Stamp(r.Born!.Value, r.BornBy ?? ""), StringComparer.Ordinal);
+                var cells = db.Query<(string Pk, string Col, long Clock, string By)>("SELECT Pk, Col, Clock, By FROM _SyncCells WHERE Tbl = @Name", new { table.Name }, tx)
+                    .GroupBy(c => c.Pk, StringComparer.Ordinal)
+                    .ToDictionary(g => g.Key, g => g.ToDictionary(c => c.Col, c => new Stamp(c.Clock, c.By), StringComparer.Ordinal), StringComparer.Ordinal);
+                var only = table.Only is null ? "" : $" WHERE {string.Format(table.Only, $"\"{table.Name}\"")}"; // not rows each computer keeps
+                var count = db.ExecuteScalar<long>($"SELECT count(*) FROM \"{table.Name}\"{only}", transaction: tx);
+                var group = Group(table, count);
+                var byMedia = table.Key[0] == "MediaId";
+
                 using var command = db.CreateCommand();
                 command.Transaction = tx;
                 command.CommandText = $"SELECT {SyncSchema.KeySql(table, $"\"{table.Name}\"")}, {string.Join(", ", table.Columns.Select(c => $"\"{c}\""))} " +
@@ -79,21 +81,19 @@ public sealed partial class SyncReplica
                 {
                     var key = reader.GetString(0);
                     for (var i = 0; i < values.Length; i++) values[i] = reader.GetValue(i + 1);
-                    var bucket = count < SmallTable && table.Name != "Media"
-                        ? "all"
-                        : Bucket(table, values, born.TryGetValue(key, out var b) ? b : @base, byMedia, mediaBuckets);
-                    if (!writers.TryGetValue(bucket, out var writer)) writers[bucket] = writer = new PieceWriter(folder.Copies);
-                    writer.Row(key, Outgoing(table, values, table.Values),
+                    var bucket = group == LibraryGroup ? "all" : Bucket(table, values, born.TryGetValue(key, out var b) ? b : @base, byMedia, mediaBuckets);
+                    if (!writers.TryGetValue((group, bucket), out var writer)) writers[(group, bucket)] = writer = new PieceWriter(folder.Copies);
+                    writer.Row(table.Name, key, Outgoing(table, values, table.Values),
                         born.TryGetValue(key, out var stamp) && stamp.CompareTo(@base) != 0 ? stamp : null,
                         cells.GetValueOrDefault(key));
                 }
-                foreach (var (bucket, writer) in writers.OrderBy(w => w.Key, StringComparer.Ordinal))
-                    pieces.Add(new CopyPiece(table.Name, writer.Complete(table.Name), writer.Rows));
             }
-            finally
-            {
-                foreach (var writer in writers.Values) writer.Dispose();
-            }
+            foreach (var ((group, _), writer) in writers.OrderBy(w => w.Key.Group, StringComparer.Ordinal).ThenBy(w => w.Key.Bucket, StringComparer.Ordinal))
+                pieces.Add(new CopyPiece(group, writer.Complete(group), writer.Rows));
+        }
+        finally
+        {
+            foreach (var writer in writers.Values) writer.Dispose();
         }
 
         // Rows removed, so a change from before their removal that arrives later can't bring them back.
@@ -118,16 +118,34 @@ public sealed partial class SyncReplica
 
     private const string Tombstones = "Tombstones";
 
+    /// <summary>The piece every small table goes in together.</summary>
+    private const string LibraryGroup = "Library";
+
+    /// <summary>Tables of what's found in photos: big, and changed only when photos are looked at again.</summary>
+    private static readonly HashSet<string> SearchTables = new(StringComparer.Ordinal) { "Embeddings", "PhotoText", "Transcripts" };
+
     /// <summary>
-    /// Which piece a row goes in, so most pieces stay the same from one copy to the next: rows from before sharing (or with
-    /// small ids) by ranges of 10,000 ids; newer rows by the month they were made; rows about a photo with their photo.
+    /// Which group of tables a table's rows go in, so a copy is a few big pieces (not one per table and range): what's
+    /// found in photos (big, seldom changed) by itself; the photos and the rest about each of them together; every small
+    /// table in one; a big table of something else (places nearby) by itself.
+    /// </summary>
+    private static string Group(SyncTable table, long count) =>
+        SearchTables.Contains(table.Name) ? "Search"
+        : table.Name == "Media" || table.Key[0] == "MediaId" ? "Media"
+        : count < SmallTable ? LibraryGroup
+        : table.Name;
+
+    /// <summary>
+    /// Which piece of its group a row goes in, so most pieces stay the same from one copy to the next: rows from before
+    /// sharing (or with small ids) by ranges of 50,000 ids; newer rows by the month they were made; rows about a photo
+    /// with their photo.
     /// </summary>
     private static string Bucket(SyncTable table, object?[] values, Stamp born, bool byMedia, Dictionary<long, string> mediaBuckets)
     {
         var first = values[Array.IndexOf(table.Columns, table.Key[0])];
         if (first is not long id) return "all";
         if (table.Name != "Media" && byMedia && mediaBuckets.TryGetValue(id, out var bucket)) return bucket;
-        bucket = id < 1L << 32 ? $"{id / 10_000:D6}" : $"m{DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(0, born.Clock)):yyyyMM}";
+        bucket = id < 1L << 32 ? $"{id / 50_000:D6}" : $"m{DateTimeOffset.FromUnixTimeMilliseconds(Math.Max(0, born.Clock)):yyyyMM}";
         if (table.Name == "Media") mediaBuckets[id] = bucket;
         return bucket;
     }
@@ -157,9 +175,10 @@ public sealed partial class SyncReplica
             _json = new Utf8JsonWriter(_buffer, new JsonWriterOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
         }
 
-        public void Row(string key, Dictionary<string, object?> values, Stamp? born, Dictionary<string, Stamp>? times)
+        public void Row(string table, string key, Dictionary<string, object?> values, Stamp? born, Dictionary<string, Stamp>? times)
         {
             _json.WriteStartObject();
+            _json.WriteString("table", table);
             _json.WritePropertyName("key");
             _json.WriteRawValue(key, skipInputValidation: true);
             _json.WritePropertyName("values");
@@ -249,18 +268,31 @@ public sealed partial class SyncReplica
     /// How big the change files written since the newest full copy are, all computers' together (all of them if there's
     /// no copy): what a computer joining now reads on top of the copy.
     /// </summary>
-    public static long ChangeBytesSinceLatestCopy(LibraryFolder folder)
+    public static long ChangeBytesSinceLatestCopy(LibraryFolder folder) =>
+        LatestCopy(folder) is { } latest ? ChangeBytesSince(folder, ReadManifest(latest)) : ChangeBytesSince(folder, null);
+
+    /// <summary>
+    /// How big the change files that start after what <paramref name="copy"/> includes are (all of them with no copy).
+    /// The rest of the file a copy ends in is left out: after a copy, each computer starts a new file.
+    /// </summary>
+    internal static long ChangeBytesSince(LibraryFolder folder, CopyManifest? copy)
     {
-        var includes = LatestCopy(folder) is { } latest ? ReadManifest(latest).Includes : [];
         long bytes = 0;
         foreach (var computer in folder.ComputerIds())
         {
-            var included = includes.GetValueOrDefault(computer);
-            foreach (var number in folder.ChangeFileNumbers(computer).Where(n => n > included))
-                if (folder.ChangeFile(computer, number) is { } path)
-                    try { bytes += new FileInfo(path).Length; } catch (IOException) { }
+            var included = copy?.Includes.GetValueOrDefault(computer) ?? 0;
+            foreach (var (first, path) in folder.ChangeFiles(computer).Where(f => f.First > included))
+                try { bytes += new FileInfo(path).Length; } catch (IOException) { }
         }
         return bytes;
+    }
+
+    /// <summary>The last batch of a computer's changes in the folder (0 if it has none here).</summary>
+    internal static long LastBatch(LibraryFolder folder, string computer)
+    {
+        if (folder.ChangeFiles(computer) is not [.., var (first, path)]) return 0;
+        var read = ChangeLogReader.Read(path, 0, long.MaxValue);
+        return read.LastBatch > 0 ? read.LastBatch : first - 1;
     }
 
     public static CopyManifest ReadManifest(string path) =>
@@ -292,42 +324,56 @@ public sealed partial class SyncReplica
     public sealed record PruneResult(int Removed, long Bytes, int Waiting, IReadOnlyList<string> WaitingFor);
 
     /// <summary>
-    /// Lets this computer's change files go once the newest copy includes them (a computer joining starts from it) and
-    /// every other computer heard from within <see cref="KeepChanges"/> has read them; one away longer rebuilds from the
-    /// copy when it's back. Only this computer writes or removes its files.
+    /// Lets this computer's change files go once the newest copy includes all their batches (a computer joining starts
+    /// from it) and every other computer heard from within <see cref="KeepChanges"/> has read them; one away longer
+    /// rebuilds from the copy when it's back. Only this computer writes or removes its files: the one it adds to goes
+    /// too if all that's in it is that old (the next batch starts a new one).
     /// </summary>
     public PruneResult PruneOwnChanges()
     {
         if (LatestCopy(folder) is not { } latest) return new(0, 0, 0, []);
-        var me = Id;
-        var included = ReadManifest(latest).Includes.GetValueOrDefault(me);
-        var upTo = included;
-        var waitingFor = new List<string>();
-        foreach (var other in folder.ComputerIds().Where(c => c != me).Order(StringComparer.Ordinal))
+        _gate.Wait(); // not while a batch is being added
+        try
         {
-            var info = folder.ReadComputer(other);
-            if (info is not null && info.Written < DateTimeOffset.UtcNow - KeepChanges) continue;
-            var read = info?.Read.GetValueOrDefault(me) ?? 0; // what it has read can't be told (yet): it may need them all
-            if (read >= included) continue;
-            upTo = Math.Min(upTo, read);
-            waitingFor.Add(info?.Name ?? other);
-        }
-        int removed = 0, waiting = 0;
-        long bytes = 0;
-        foreach (var number in folder.ChangeFileNumbers(me).Where(n => n <= included))
-        {
-            if (number > upTo) { waiting++; continue; }
-            if (folder.ChangeFile(me, number) is not { } path) continue;
-            try
+            string me;
+            long last;
+            using (var db = database.Open())
             {
-                var size = new FileInfo(path).Length;
-                File.Delete(path);
-                removed++;
-                bytes += size;
+                me = ComputerId(db, null);
+                last = (Meta<long?>(db, null, "NextFile") ?? 1) - 1;
             }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            var included = ReadManifest(latest).Includes.GetValueOrDefault(me);
+            var upTo = included;
+            var waitingFor = new List<string>();
+            foreach (var other in folder.ComputerIds().Where(c => c != me).Order(StringComparer.Ordinal))
+            {
+                var info = folder.ReadComputer(other);
+                if (info is not null && info.Written < DateTimeOffset.UtcNow - KeepChanges) continue;
+                var read = info?.Read.GetValueOrDefault(me) ?? 0; // what it has read can't be told (yet): it may need them all
+                if (read >= included) continue;
+                upTo = Math.Min(upTo, read);
+                waitingFor.Add(info?.Name ?? other);
+            }
+            int removed = 0, waiting = 0;
+            long bytes = 0;
+            var files = folder.ChangeFiles(me);
+            for (var i = 0; i < files.Count; i++)
+            {
+                var lastInFile = i + 1 < files.Count ? files[i + 1].First - 1 : last;
+                if (lastInFile > included) continue; // the copy doesn't have all of it
+                if (lastInFile > upTo) { waiting++; continue; }
+                try
+                {
+                    var size = new FileInfo(files[i].Path).Length;
+                    File.Delete(files[i].Path);
+                    removed++;
+                    bytes += size;
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+            }
+            return new(removed, bytes, waiting, waitingFor);
         }
-        return new(removed, bytes, waiting, waitingFor);
+        finally { _gate.Release(); }
     }
 
     /// <summary>
@@ -368,10 +414,15 @@ public sealed partial class SyncReplica
                     }
                     continue;
                 }
-                if (!tables.TryGetValue(piece.Table, out var table)) continue; // a table this version doesn't have
-                using var insert = new RowInserter(db, tx, table, paths);
+                // A piece of several tables says each line's (the first format's pieces were one table each).
+                var inserters = new Dictionary<string, RowInserter>(StringComparer.Ordinal);
+                try
+                {
                 foreach (var line in PieceLines(path))
                 {
+                    var tableName = line.TryGetProperty("table", out var t) ? t.GetString()! : piece.Table;
+                    if (!tables.TryGetValue(tableName, out var table)) continue; // a table this version doesn't have
+                    if (!inserters.TryGetValue(tableName, out var insert)) inserters[tableName] = insert = new RowInserter(db, tx, table, paths);
                     var key = line.GetProperty("key").GetRawText();
                     insert.Row(KeyValues(key), SyncValues.Read(line.GetProperty("values")));
                     if (line.TryGetProperty("born", out var b))
@@ -381,19 +432,24 @@ public sealed partial class SyncReplica
                         db.Execute("INSERT OR REPLACE INTO _SyncRows (Tbl, Pk, Born, BornBy) VALUES (@Name, @key, @Clock, @Computer)", new { table.Name, key, born.Clock, born.Computer }, tx);
                     }
                     if (line.TryGetProperty("times", out var times))
-                        foreach (var t in times.EnumerateObject())
+                        foreach (var c in times.EnumerateObject())
                         {
-                            var stamp = Stamp.Parse(t.Value.GetString()!);
+                            var stamp = Stamp.Parse(c.Value.GetString()!);
                             seen = Math.Max(seen, stamp.Clock);
                             db.Execute("INSERT OR REPLACE INTO _SyncCells (Tbl, Pk, Col, Clock, By) VALUES (@Name, @key, @column, @Clock, @Computer)",
-                                new { table.Name, key, column = t.Name, stamp.Clock, stamp.Computer }, tx);
+                                new { table.Name, key, column = c.Name, stamp.Clock, stamp.Computer }, tx);
                         }
+                }
+                }
+                finally
+                {
+                    foreach (var insert in inserters.Values) insert.Dispose();
                 }
             }
             SetMeta(db, tx, "Base", manifest.Base);
             foreach (var (other, last) in manifest.Includes) SetMeta(db, tx, $"Read:{other}", last);
-            var own = folder.ChangeFileNumbers(me);
-            SetMeta(db, tx, "NextFile", (own.Count > 0 ? own[^1] : manifest.Includes.GetValueOrDefault(me)) + 1);
+            // A computer rebuilt keeps its id: its next batch follows the last it wrote, in a new file.
+            SetMeta(db, tx, "NextFile", Math.Max(LastBatch(folder, me), manifest.Includes.GetValueOrDefault(me)) + 1);
             SetMeta(db, tx, "Seen", seen);
             // The copy's details were read from the files by the rules of now: this computer needn't read its own again.
             db.Execute("INSERT OR REPLACE INTO SyncState (Key, Value) VALUES ('MetadataVersion', @metadata), ('UndatedVersion', @undated)",

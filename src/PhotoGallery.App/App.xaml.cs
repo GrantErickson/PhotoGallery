@@ -88,27 +88,41 @@ public partial class App : Application
     }
 
     /// <summary>
-    /// A new computer, with a library shared in OneDrive: asks whether to join it before anything is indexed here (the
-    /// library brings its photo folders with it). Joined, it starts again to use it; otherwise it starts its own.
+    /// A library shared in this library's photo folder, before anything is indexed here: a new computer joins it (the
+    /// library brings its photo folders with it), and starts again to use it. Then the background work starts as usual.
     /// </summary>
     private static async Task OfferToJoinAsync(AppServices services, Services.SharingService.JoinOffer offer, Task signIn)
     {
-        if (_window is { } window && await window.AskToJoinAsync(offer))
-        {
-            try
-            {
-                await services.Sharing.JoinAsync(offer.Folder);
-                services.SaveSettings();
-                Microsoft.Windows.AppLifecycle.AppInstance.Restart(PhotoGallery.Core.AppPaths.RestartArguments);
-                return;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
-                                          or System.Text.Json.JsonException or Microsoft.Data.Sqlite.SqliteException)
-            {
-                _window?.ShowStatus($"Joining the shared library didn't work: {e.Message}", sticky: true);
-            }
-        }
+        await JoinIfWantedAsync(services, offer);
         await StartBackgroundWorkAsync(services, signIn, settle: TimeSpan.FromMinutes(1));
+    }
+
+    /// <summary>
+    /// Joins a shared library found in the photo folders: at once on a new computer (nothing indexed here to lose), else
+    /// once asked (and not asked again if not). Joined, the app starts again to use it.
+    /// </summary>
+    private static async Task JoinIfWantedAsync(AppServices services, Services.SharingService.JoinOffer offer)
+    {
+        if (_window is not { } window) return;
+        if (offer.Empty)
+            window.ShowStatus($"Getting the library from {offer.From} ready on this computer: Settings shows how far it is. Photo Gallery starts again when it's done.", sticky: true);
+        else if (!await window.AskToJoinAsync(offer))
+        {
+            services.Settings.JoinDeclined = offer.Folder;
+            services.SaveSettings();
+            return;
+        }
+        try
+        {
+            await services.Sharing.JoinAsync(offer.Folder);
+            services.SaveSettings();
+            Microsoft.Windows.AppLifecycle.AppInstance.Restart(PhotoGallery.Core.AppPaths.RestartArguments);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
+                                      or System.Text.Json.JsonException or Microsoft.Data.Sqlite.SqliteException)
+        {
+            _window?.ShowStatus($"Joining the shared library didn't work: {e.Message}", sticky: true);
+        }
     }
 
     /// <summary>What to say when albums came from OneDrive or were deleted there (null: only photos in them changed).</summary>
@@ -131,6 +145,8 @@ public partial class App : Application
 
     private static async Task StartBackgroundWorkAsync(AppServices services, Task signIn, TimeSpan settle)
     {
+        // A shared library's folder arriving later (OneDrive still bringing the photo folder): joined, or asked about.
+        services.Sharing.JoinOffered += offer => _window?.DispatcherQueue?.TryEnqueue(() => _ = JoinIfWantedAsync(services, offer));
         services.Sharing.Start(); // what the other computers did meanwhile, and this one's changes from now on
         // Taking charge of a shared library: the jobs only one computer does start here (and stop on the one that let go).
         services.Sharing.ChargeChanged += () =>

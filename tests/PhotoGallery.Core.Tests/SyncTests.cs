@@ -117,6 +117,18 @@ public sealed class SyncTests : IDisposable
         return db.ExecuteScalar<long>(sql, args);
     }
 
+    /// <summary>The batches of a computer's changes in the folder, from all its change files, in order.</summary>
+    private static List<long> Batches(LibraryFolder folder, string computer)
+    {
+        var batches = new List<long>();
+        foreach (var (_, path) in folder.ChangeFiles(computer))
+            ChangeLogReader.Read(path, 0, 0, b => { batches.Add(b.Number); return true; });
+        return batches;
+    }
+
+    /// <summary>A computer's change file that it's adding to now.</summary>
+    private static string NewestChangeFile(LibraryFolder folder, string computer) => folder.ChangeFiles(computer)[^1].Path;
+
     // ---------- Joining ----------
 
     [Fact]
@@ -143,20 +155,67 @@ public sealed class SyncTests : IDisposable
 
         var c = Add(main, @"2025\c.jpg");
         Assert.Equal(2, (await main.SyncAsync()).Written); // the folder and the photo
-        var file = Folder.ChangeFile(main.Id, 1)!;
-        Assert.EndsWith("000000001.jsonl", file);
+        var file = NewestChangeFile(Folder, main.Id);
+        Assert.Equal(Path.Combine(Folder.ComputerFolder(main.Id), "changes-000000001.jsonl"), file);
         var lines = File.ReadAllLines(file);
         Assert.Contains(lines, l => l.Contains(@"""Path"":""{OneDrive}\\Pictures\\2025\\c.jpg"""));
         Assert.DoesNotContain(lines, l => l.Contains(@"Q:\\OneDrive"));
         Assert.Equal(main.Id, JsonDocument.Parse(lines[0]).RootElement.GetProperty("computer").GetString());
-        Assert.Equal(2, JsonDocument.Parse(lines[^1]).RootElement.GetProperty("end").GetInt32());
+        Assert.Equal(2, JsonDocument.Parse(lines[^1]).RootElement.GetProperty("changes").GetInt32());
+        Assert.Equal(1, JsonDocument.Parse(lines[^1]).RootElement.GetProperty("batch").GetInt32());
         Assert.True(File.Exists(Folder.Readme));
+        Assert.Equal(main.Replica.Base.ToString(), Folder.ReadLibrary()!.Library);
         var info = Folder.ReadComputer(main.Id)!;
         Assert.Equal(("Main", 1L), (info.Name, info.LastFile));
 
         await laptop.SyncAsync();
         Assert.Equal(@"C:\Users\me\OneDrive\Pictures\2025\c.jpg", laptop.Media.Get(c.Id)!.Path);
         Assert.Equal(1L, Folder.ReadComputer(laptop.Id)!.Read[main.Id]);
+
+        // More changes go into the same file, after the first batch.
+        main.Media.SetRating([c.Id], 3);
+        await main.SyncAsync();
+        Assert.Equal([file], Folder.ChangeFiles(main.Id).Select(f => f.Path));
+        Assert.Equal([1L, 2L], Batches(Folder, main.Id));
+        await laptop.SyncAsync();
+        Assert.Equal(3, laptop.Media.Get(c.Id)!.Rating);
+    }
+
+    [Fact]
+    public async Task After_a_copy_includes_some_of_a_change_file_the_next_batch_starts_a_new_one_and_the_old_goes()
+    {
+        var (main, laptop, a, _) = await TwoComputersAsync();
+        main.Media.SetRating([a.Id], 1);
+        await main.SyncAsync();
+        await laptop.SyncAsync();
+        await main.Replica.WriteCopyAsync([main.Root], Ct); // includes batch 1
+        main.Media.SetRating([a.Id], 2);
+        await main.SyncAsync();
+
+        Assert.Equal([1L, 2L], Folder.ChangeFiles(main.Id).Select(f => f.First));
+        var pruned = main.Replica.PruneOwnChanges();
+        Assert.Equal((1, 0), (pruned.Removed, pruned.Waiting)); // the laptop has read batch 1
+        Assert.Equal([2L], Batches(Folder, main.Id));
+        await laptop.SyncAsync();
+        Assert.Equal(2, laptop.Media.Get(a.Id)!.Rating);
+    }
+
+    [Fact]
+    public async Task A_change_file_that_has_grown_big_gets_no_more_batches()
+    {
+        var (main, laptop, a, _) = await TwoComputersAsync();
+        var before = SyncReplica.ChangeFileMax;
+        SyncReplica.ChangeFileMax = 100;
+        try
+        {
+            for (var i = 1; i <= 3; i++) { main.Media.SetRating([a.Id], i); await main.SyncAsync(); }
+        }
+        finally { SyncReplica.ChangeFileMax = before; }
+
+        Assert.Equal([1L, 2L, 3L], Folder.ChangeFiles(main.Id).Select(f => f.First));
+        var result = await laptop.SyncAsync();
+        Assert.Equal(3, result.BatchesRead);
+        Assert.Equal(3, laptop.Media.Get(a.Id)!.Rating);
     }
 
     [Fact]
@@ -198,7 +257,8 @@ public sealed class SyncTests : IDisposable
 
         rebuilt.Media.SetRating([a.Id], 5);
         await rebuilt.SyncAsync();
-        Assert.Equal([1L, 2L], Folder.ChangeFileNumbers(laptop.Id));
+        Assert.Equal([1L, 2L], Batches(Folder, laptop.Id));
+        Assert.Equal([1L, 2L], Folder.ChangeFiles(laptop.Id).Select(f => f.First)); // a file of its own for the rebuilt one
         await main.SyncAsync();
         Assert.Equal(5, main.Media.Get(a.Id)!.Rating);
     }
@@ -605,10 +665,10 @@ public sealed class SyncTests : IDisposable
         // A computer whose clock is an hour fast rates the photo.
         const string fast = "Fast-0000";
         var ahead = DateTimeOffset.UtcNow.AddHours(1).ToUnixTimeMilliseconds();
-        using (var writer = new ChangeFileWriter(Folder.Changes(fast), 1, fast))
+        using (var writer = new ChangeLogWriter(Folder.ChangeFile(fast, 1), 1, fast, create: true))
         {
             writer.Write(new ChangeLine("Media", $"[{a.Id}]", ahead, ChangeKind.Set, new() { ["Rating"] = 2L }, Born: main.Replica.Base, Rest: []));
-            writer.Complete();
+            writer.Commit(1, "fast");
         }
         await laptop.SyncAsync();
         Assert.Equal(2, laptop.Media.Get(a.Id)!.Rating);
@@ -625,12 +685,12 @@ public sealed class SyncTests : IDisposable
         var (_, laptop, a, _) = await TwoComputersAsync();
 
         const string newer = "Newer-0000";
-        Directory.CreateDirectory(Folder.Changes(newer));
-        File.WriteAllLines(Path.Combine(Folder.Changes(newer), LibraryFolder.ChangeFileName(1)),
+        Directory.CreateDirectory(Folder.ComputerFolder(newer));
+        File.WriteAllLines(Folder.ChangeFile(newer, 1),
         [
-            $$"""{"file":1,"computer":"{{newer}}","format":{{LibraryFolder.Format + 1}},"written":"2026-12-29T10:00:00.000Z"}""",
+            $$"""{"segment":1,"computer":"{{newer}}","format":{{LibraryFolder.Format + 1}},"made":"2026-12-29T10:00:00.000Z"}""",
             $$$"""{"table":"Media","key":[{{{a.Id}}}],"at":"2026-12-29T10:00:00.000Z","set":{"Rating":5},"born":"1970-01-01T00:00:00.000Z x","rest":{}}""",
-            """{"end":1}""",
+            """{"batch":1,"changes":1,"written":"2026-12-29T10:00:00.000Z","writer":"x"}""",
         ]);
         var result = await laptop.SyncAsync();
 
@@ -640,48 +700,171 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
-    public async Task A_file_only_partly_here_waits_and_one_read_twice_changes_nothing()
+    public async Task A_batch_only_partly_here_waits_and_one_read_twice_changes_nothing()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        main.Media.SetRating([a.Id], 3);
+        await main.SyncAsync();
+        var path = NewestChangeFile(Folder, main.Id);
+        var whole = File.ReadAllText(path);
+
+        File.WriteAllText(path, whole[..whole.LastIndexOf("{\"batch\"", StringComparison.Ordinal)]); // OneDrive has brought part of it
+        Assert.Equal(0, (await laptop.SyncAsync()).BatchesRead);
+        Assert.Equal(0, laptop.Media.Get(a.Id)!.Rating);
+        File.WriteAllText(path, whole[..^5]); // all but the end of its last line
+        Assert.Equal(0, (await laptop.SyncAsync()).BatchesRead);
+
+        File.WriteAllText(path, whole);
+        Assert.Equal(1, (await laptop.SyncAsync()).BatchesRead);
+        Assert.Equal(3, laptop.Media.Get(a.Id)!.Rating);
+        Assert.Equal(0, (await laptop.SyncAsync()).BatchesRead);
+
+        // The next batch is added to the file, and read from where the last ended.
+        main.Media.SetRating([b.Id], 2);
+        await main.SyncAsync();
+        Assert.Equal([path], Folder.ChangeFiles(main.Id).Select(f => f.Path));
+        Assert.Equal(1, (await laptop.SyncAsync()).BatchesRead);
+        Assert.Equal(2, laptop.Media.Get(b.Id)!.Rating);
+    }
+
+    [Fact]
+    public async Task A_batch_cut_short_by_a_crash_is_cut_off_before_the_next_is_added()
     {
         var (main, laptop, a, _) = await TwoComputersAsync();
         main.Media.SetRating([a.Id], 3);
         await main.SyncAsync();
-        var path = Folder.ChangeFile(main.Id, 1)!;
-        var whole = File.ReadAllText(path);
+        var path = NewestChangeFile(Folder, main.Id);
+        var length = new FileInfo(path).Length;
+        File.AppendAllText(path, $$"""{"table":"Media","key":[{{a.Id}}],"at":"2026-12-29T10:00:00.000Z","set":{"Rating":1},"born":""" + "\n{\"table\":\"Me");
 
-        File.WriteAllText(path, whole[..whole.LastIndexOf("{\"end\"", StringComparison.Ordinal)]); // OneDrive has brought part of it
-        Assert.Equal(0, (await laptop.SyncAsync()).FilesRead);
-        Assert.Equal(0, laptop.Media.Get(a.Id)!.Rating);
-
-        File.WriteAllText(path, whole);
-        Assert.Equal(1, (await laptop.SyncAsync()).FilesRead);
-        Assert.Equal(3, laptop.Media.Get(a.Id)!.Rating);
-        Assert.Equal(0, (await laptop.SyncAsync()).FilesRead);
-
-        var leftOver = Path.Combine(Folder.Changes(main.Id), "~000000002.jsonl.partial"); // from a crash while writing
-        File.WriteAllText(leftOver, "{");
         main.Media.SetRating([a.Id], 4);
         await main.SyncAsync();
-        Assert.False(File.Exists(leftOver));
+        Assert.Equal([1L, 2L], Batches(Folder, main.Id));
+        Assert.DoesNotContain("\"Rating\":1", File.ReadAllText(path)[(int)length..]);
         await laptop.SyncAsync();
         Assert.Equal(4, laptop.Media.Get(a.Id)!.Rating);
     }
 
     [Fact]
-    public async Task Big_change_files_are_compressed()
+    public async Task A_batch_that_has_lost_a_line_is_not_taken_in_until_it_comes_whole()
     {
         var (main, laptop, a, b) = await TwoComputersAsync();
-        var before = ChangeFileWriter.CompressAbove;
-        ChangeFileWriter.CompressAbove = 100;
-        try
-        {
-            main.Media.SetRating([a.Id, b.Id], 2);
-            await main.SyncAsync();
-        }
-        finally { ChangeFileWriter.CompressAbove = before; }
+        main.Media.SetRating([a.Id, b.Id], 3); // one batch, two changes
+        await main.SyncAsync();
+        var path = NewestChangeFile(Folder, main.Id);
+        var whole = File.ReadAllText(path);
+        var lines = whole.Split('\n').ToList();
+        lines.RemoveAt(lines.FindLastIndex(l => l.StartsWith("{\"batch\"", StringComparison.Ordinal)) - 1); // one change gone
+        File.WriteAllText(path, string.Join('\n', lines));
 
-        Assert.EndsWith(".jsonl.gz", Folder.ChangeFile(main.Id, 1));
+        Assert.Equal(0, (await laptop.SyncAsync()).BatchesRead);
+        Assert.Equal(0, laptop.Media.Get(a.Id)!.Rating); // nothing of it, not half
+        Assert.Equal(0, laptop.Media.Get(b.Id)!.Rating);
+
+        File.WriteAllText(path, whole);
+        Assert.Equal(1, (await laptop.SyncAsync()).BatchesRead);
+        Assert.Equal(3, laptop.Media.Get(a.Id)!.Rating);
+        Assert.Equal(3, laptop.Media.Get(b.Id)!.Rating);
+    }
+
+    [Fact]
+    public async Task A_read_position_that_isnt_where_the_next_batch_starts_reads_the_file_from_its_start()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        main.Media.SetRating([a.Id], 3);
+        await main.SyncAsync();
+        await laptop.SyncAsync();
+        main.Media.SetRating([b.Id], 2);
+        await main.SyncAsync();
+        main.Media.SetRating([a.Id], 5);
+        await main.SyncAsync();
+        var (first, path) = Folder.ChangeFiles(main.Id)[^1];
+        var ends = new List<long>();
+        ChangeLogReader.Read(path, 0, 0, batch => { ends.Add(batch.End); return true; });
+
+        // The laptop has where the last batch but one ends, not the one it took in last (however that came about).
+        using (var db = laptop.Database.Open())
+            Assert.Equal(1, db.Execute("UPDATE _SyncMeta SET Value = @value WHERE Key = @key",
+                new { key = $"At:{main.Id}", value = $"{first}:{ends[^2]}" }));
         await laptop.SyncAsync();
         Assert.Equal(2, laptop.Media.Get(b.Id)!.Rating);
+        Assert.Equal(5, laptop.Media.Get(a.Id)!.Rating);
+    }
+
+    [Fact]
+    public void A_folder_with_another_librarys_data_isnt_this_ones()
+    {
+        var main = NewComputer(@"Q:\OneDrive");
+        Add(main, @"2024\a.jpg");
+        var alone = NewComputer(@"Q:\OneDrive", new LibraryFolder(Path.Combine(_temp, "alone")));
+        main.Replica.StartSharing("Main");
+        Assert.True(main.Replica.Belongs(Folder));
+        Assert.False(alone.Replica.Belongs(Folder)); // not shared: no shared library is its
+
+        var other = NewComputer(@"Q:\OneDrive", new LibraryFolder(Path.Combine(_temp, "other")));
+        Add(other, @"2024\b.jpg");
+        other.Replica.StartSharing("Other");
+        Assert.False(other.Replica.Belongs(Folder)); // a library of its own
+        Assert.False(main.Replica.Belongs(other.Folder));
+
+        File.Delete(Folder.LibraryFile); // a folder from before library.json: its own computer's folder tells
+        Assert.True(main.Replica.Belongs(Folder));
+        Assert.False(other.Replica.Belongs(Folder));
+    }
+
+    [Fact]
+    public async Task A_batch_written_just_before_a_crash_but_not_noted_counts_as_written()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        main.Media.SetRating([a.Id], 3);
+        var before = Path.Combine(_temp, "before.db");
+        using (var db = main.Database.Open()) db.Execute("VACUUM INTO @before", new { before });
+        await main.SyncAsync(); // batch 1 written; then the database is as it was before (the crash)
+        main.Database.CloseConnections();
+        File.Copy(before, main.Database.Path, overwrite: true);
+        foreach (var suffix in new[] { "-wal", "-shm" }) File.Delete(main.Database.Path + suffix);
+        Assert.True(main.Replica.Pending > 0);
+
+        main.Media.SetRating([b.Id], 2);
+        var id = main.Id;
+        await main.SyncAsync();
+        Assert.Equal(id, main.Id); // not taken for another computer writing as it
+        Assert.Equal([1L, 2L], Batches(Folder, main.Id));
+        await laptop.SyncAsync();
+        Assert.Equal((3, 2), (laptop.Media.Get(a.Id)!.Rating, laptop.Media.Get(b.Id)!.Rating));
+    }
+
+    [Fact]
+    public async Task The_first_formats_change_files_move_into_the_new_kind_with_their_numbers()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        // As the first format had them: files 1 and 2, one per batch, and the computer's next file is 3.
+        var old = Folder.OldChanges(main.Id);
+        Directory.CreateDirectory(old);
+        var born = main.Replica.Base.ToString();
+        for (var n = 1; n <= 2; n++)
+        {
+            var at = Stamp.Time(DateTimeOffset.UtcNow.AddSeconds(n).ToUnixTimeMilliseconds());
+            File.WriteAllLines(Path.Combine(old, $"{n:D9}.jsonl"),
+            [
+                $$"""{"file":{{n}},"computer":"{{main.Id}}","format":1,"written":"{{at}}"}""",
+                $$$"""{"table":"Media","key":[{{{(n == 1 ? a.Id : b.Id)}}}],"at":"{{{at}}}","set":{"Rating":{{{n}}}},"born":"{{{born}}}","rest":{}}""",
+                """{"end":1}""",
+            ]);
+        }
+        File.WriteAllText(Path.Combine(old, "~000000003.jsonl.partial"), "{"); // from a crash while writing
+        using (var db = main.Database.Open()) db.Execute("INSERT OR REPLACE INTO _SyncMeta (Key, Value) VALUES ('NextFile', 3)");
+
+        main.Media.SetUtilityOverride([a.Id], true);
+        await main.SyncAsync();
+        Assert.False(Directory.Exists(old));
+        Assert.Equal([1L, 3L], Folder.ChangeFiles(main.Id).Select(f => f.First));
+        Assert.EndsWith(".jsonl.gz", Folder.ChangeFiles(main.Id)[0].Path);
+        Assert.Equal([1L, 2L, 3L], Batches(Folder, main.Id));
+
+        Assert.Equal(3, (await laptop.SyncAsync()).BatchesRead);
+        Assert.Equal((1, 2), (laptop.Media.Get(a.Id)!.Rating, laptop.Media.Get(b.Id)!.Rating));
+        Assert.True(laptop.Media.Get(a.Id)!.UtilityOverride);
     }
 
     [Fact]
@@ -724,15 +907,26 @@ public sealed class SyncTests : IDisposable
         foreach (var (file, time) in written) // and nothing touched: OneDrive would upload it all again
             Assert.Equal(time, File.GetLastWriteTimeUtc(Path.Combine(Folder.Copies, file)));
 
-        main.Collections.AddTag([a.Id], "Beach");
+        // A few pieces, each of several tables: the small ones together, the photos with what's about each.
+        Assert.Equal(["Library", "Media"], first.Pieces.Select(p => p.Table));
+
+        main.Collections.AddTag([a.Id], "Beach"); // a tag (small) and a photo's tag (with the photo)
         await Task.Delay(5, Ct);
         var third = SyncReplica.ReadManifest(await main.Replica.WriteCopyAsync([main.Root], Ct));
         var fresh = third.Pieces.Select(p => p.File).Except(second.Pieces.Select(p => p.File)).ToList();
-        Assert.Contains(fresh, f => f.StartsWith("Tags-"));
-        Assert.Contains(fresh, f => f.StartsWith("MediaTags-"));
-        Assert.Contains(second.Pieces.Single(p => p.Table == "Media").File, third.Pieces.Select(p => p.File));
+        Assert.Equal(2, fresh.Count);
+        Assert.Contains(fresh, f => f.StartsWith("Library-"));
+        Assert.Contains(fresh, f => f.StartsWith("Media-"));
 
-        main.Media.SetRating([a.Id], 5);
+        main.Media.SetRating([a.Id], 5); // only the photos' piece changes
+        await Task.Delay(5, Ct);
+        var fourth = SyncReplica.ReadManifest(await main.Replica.WriteCopyAsync([main.Root], Ct));
+        Assert.Contains(third.Pieces.Single(p => p.Table == "Library").File, fourth.Pieces.Select(p => p.File));
+        Assert.DoesNotContain(third.Pieces.Single(p => p.Table == "Media").File, fourth.Pieces.Select(p => p.File));
+        var joined = await JoinAsync(@"E:\OneDrive", "Kitchen");
+        Assert.Equal(5, joined.Media.Get(a.Id)!.Rating);
+        Assert.Equal([a.Id], joined.Media.SearchWords("beach"));
+
         for (var i = 0; i < SyncReplica.CopiesKept; i++) { await Task.Delay(5, Ct); await main.Replica.WriteCopyAsync([main.Root], Ct); }
         Assert.Equal(SyncReplica.CopiesKept, Directory.GetFiles(Folder.Copies, "*.json").Length);
 
@@ -743,7 +937,7 @@ public sealed class SyncTests : IDisposable
         Assert.False(File.Exists(oldMedia));
     }
 
-    /// <summary>The main PC changes a photo twice, writes a copy that has both, and changes it once more (file 3).</summary>
+    /// <summary>The main PC changes a photo twice, writes a copy that has both, and changes it once more (batch 3, in a new file).</summary>
     private async Task ChangesAroundACopyAsync(Computer main, MediaItem a)
     {
         for (var i = 1; i <= 2; i++) { main.Media.SetRating([a.Id], i); await main.SyncAsync(); }
@@ -759,14 +953,14 @@ public sealed class SyncTests : IDisposable
         await ChangesAroundACopyAsync(main, a);
 
         var waiting = main.Replica.PruneOwnChanges();
-        Assert.Equal((0, 2), (waiting.Removed, waiting.Waiting)); // the laptop hasn't read them
+        Assert.Equal((0, 1), (waiting.Removed, waiting.Waiting)); // the laptop hasn't read batches 1 and 2 (in one file)
         Assert.Equal(["Laptop"], waiting.WaitingFor);
 
         await laptop.SyncAsync();
         var pruned = main.Replica.PruneOwnChanges();
-        Assert.Equal((2, 0), (pruned.Removed, pruned.Waiting));
+        Assert.Equal((1, 0), (pruned.Removed, pruned.Waiting));
         Assert.True(pruned.Bytes > 0);
-        Assert.Equal([3L], Folder.ChangeFileNumbers(main.Id)); // the copy doesn't have it
+        Assert.Equal([3L], Batches(Folder, main.Id)); // the copy doesn't have it
         Assert.Equal(3, laptop.Media.Get(a.Id)!.Rating);
         var joined = await JoinAsync(@"E:\OneDrive", "Kitchen"); // from the copy, and file 3
         Assert.Equal(3, joined.Media.Get(a.Id)!.Rating);
@@ -782,8 +976,8 @@ public sealed class SyncTests : IDisposable
         var info = Folder.ReadComputer(away.Id)!;
         Folder.WriteComputer(new ComputerInfo { Id = info.Id, Name = info.Name, LastFile = info.LastFile, Read = info.Read, Written = DateTimeOffset.UtcNow.AddDays(-40) });
 
-        Assert.Equal(2, main.Replica.PruneOwnChanges().Removed);
-        Assert.Equal([3L], Folder.ChangeFileNumbers(main.Id));
+        Assert.Equal(1, main.Replica.PruneOwnChanges().Removed);
+        Assert.Equal([3L], Batches(Folder, main.Id));
         var result = await away.SyncAsync();
         Assert.Equal([main.Id], result.Behind);
     }
@@ -806,7 +1000,7 @@ public sealed class SyncTests : IDisposable
         {
             Heard = line =>
             {
-                if (!line.StartsWith("Taking in the changes made since the copy: 0", StringComparison.Ordinal)) return;
+                if (line != "Taking in the changes made since the copy (about 1 MB)…") return; // before the first is taken in
                 main.Replica.WriteCopyAsync([main.Root], Ct).GetAwaiter().GetResult();
                 Assert.Equal(1, main.Replica.PruneOwnChanges().Removed);
             },
@@ -854,6 +1048,33 @@ public sealed class SyncTests : IDisposable
         new Indexing.LibraryIndexer(computer.Database, computer.Media).RunAsync([computer.Root], ct: Ct);
 
     private static long IdOf(Computer computer, string name) => computer.Media.SearchWords(name).Single();
+
+    [Fact]
+    public async Task A_library_kept_in_the_photo_folder_is_found_there_and_its_files_are_not_indexed()
+    {
+        var main = NewComputer(Path.Combine(_temp, "main-onedrive"), new LibraryFolder(Path.Combine(_temp, "main-onedrive", "Pictures", LibraryFolder.FolderName)));
+        var other = Path.Combine(_temp, "main-onedrive", "Documents");
+        Directory.CreateDirectory(other);
+        Assert.Null(LibraryFolder.Find([other, main.Root])); // nothing shared yet
+
+        PutFile(main, @"2024\a.jpg");
+        await IndexAsync(main);
+        main.Replica.StartSharing("Main");
+        await main.Replica.WriteCopyAsync([main.Root], Ct);
+        // A picture in the library's folder (a thumbnail, say, or something put there by hand) isn't a photo of the library.
+        PutFile(main, Path.Combine(LibraryFolder.FolderName, "computers", "stray.jpg"));
+        var result = await IndexAsync(main);
+
+        using (var db = main.Database.Open())
+            Assert.Equal([@"2024\a.jpg"], db.Query<string>("SELECT Path FROM Media").Select(p => Path.GetRelativePath(main.Root, p)));
+        Assert.Equal(0, result.Added);
+        Assert.Equal(main.Folder.Root, LibraryFolder.Find([other, main.Root])?.Root); // found in the photo folder
+        Assert.True(LibraryFolder.IsInside(Path.Combine(main.Folder.Root, "computers", "x", "changes-000000001.jsonl")));
+        Assert.True(LibraryFolder.IsInside(main.Folder.Root));
+        Assert.False(LibraryFolder.IsInside(Path.Combine(main.Root, "Photo Gallery Database trip", "a.jpg"))); // only that folder
+        Assert.False(LibraryFolder.IsInside(Path.Combine(main.Root, "2024", "a.jpg")));
+        Assert.True(main.Replica.Belongs(LibraryFolder.Find([main.Root])!));
+    }
 
     /// <summary>The main PC indexes a.jpg and b.jpg from its disk, shares the library and writes a copy; the laptop joins.</summary>
     private async Task<(Computer Main, Computer Laptop)> IndexedComputersAsync()
@@ -1042,7 +1263,7 @@ public sealed class SyncTests : IDisposable
         await laptop.SyncAsync();
         var both = SyncReplica.ChangeBytesSinceLatestCopy(Folder);
         Assert.True(both > 0);
-        Assert.Equal(both, new[] { main, laptop }.Sum(c => Folder.ChangeFileNumbers(c.Id).Sum(n => new FileInfo(Folder.ChangeFile(c.Id, n)!).Length)));
+        Assert.Equal(both, new[] { main, laptop }.Sum(c => Folder.ChangeFiles(c.Id).Sum(f => new FileInfo(f.Path).Length)));
 
         await main.SyncAsync(); // the laptop's file taken in, so the next copy has it
         await main.Replica.WriteCopyAsync([main.Root], Ct);
@@ -1100,7 +1321,7 @@ public sealed class SyncTests : IDisposable
         var roots = await JoinedLibrary.PrepareAsync(paths, Folder, new SyncPaths([(oneDrive, "{OneDrive}")]), "Kitchen", progress: said, ct: Ct);
         Assert.Equal([Path.Combine(oneDrive, "Pictures")], roots);
         Assert.Contains(said.Lines, l => l.StartsWith("Reading the full copy of the library, 0%", StringComparison.Ordinal));
-        Assert.Equal("Taking in the changes made since the copy: 1 of 1 files…", said.Lines[^1]); // how far it is, to the end
+        Assert.Equal("Taking in the changes made since the copy (about 1 MB): 1 done so far…", said.Lines[^1]); // how far it is, to the end
         Assert.True(JoinedLibrary.IsPending(paths));
         Assert.Equal(1, Scalar(before, "SELECT count(*) FROM Media")); // the app goes on with the old one until it starts again
         before.Database.CloseConnections();

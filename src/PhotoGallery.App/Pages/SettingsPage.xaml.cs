@@ -196,17 +196,17 @@ public sealed partial class SettingsPage : Page
         var sharing = services.Sharing;
         var pending = Core.Sync.JoinedLibrary.IsPending(services.Paths);
         var shared = sharing.IsShared;
-        var missing = sharing.FolderMissing; // shared, so Share and Join would be wrong: only finding the folder helps
-        ShareStartButton.Visibility = Show(!shared && !pending && !missing);
-        ShareJoinButton.Visibility = Show(!shared && !pending && !missing);
-        ShareFindButton.Visibility = Show(missing && !pending);
+        var missing = sharing.FolderMissing; // shared, so Share and Join would be wrong: the folder has to come (or its photo folder be added)
+        var found = !shared && !pending && !missing ? Core.Sync.LibraryFolder.Find(services.Settings.LibraryRoots) : null;
+        ShareStartButton.Visibility = Show(!shared && !pending && !missing && found is null);
+        ShareJoinButton.Visibility = Show(found is not null);
         ShareRestartButton.Visibility = Show(pending);
         ShareSyncButton.Visibility = Show(shared && !pending);
         ShareTidyButton.Visibility = Show(shared && !pending && sharing.InCharge);
         ShareTakeChargeButton.Visibility = Show(shared && !pending && !sharing.InCharge);
         ShareRebuildButton.Visibility = Show(shared && !pending && sharing.NeedsRebuild);
         var joining = sharing.IsJoining; // started here or on a page since left
-        foreach (var button in new[] { ShareStartButton, ShareJoinButton, ShareFindButton, ShareSyncButton, ShareTidyButton, ShareTakeChargeButton, ShareRebuildButton })
+        foreach (var button in new[] { ShareStartButton, ShareJoinButton, ShareSyncButton, ShareTidyButton, ShareTakeChargeButton, ShareRebuildButton })
             button.IsEnabled = !_sharingBusy && !joining && services.OwnsBackgroundWork;
         ShareTidyButton.IsEnabled &= !sharing.IsTidying && !sharing.IsCopying;
         if (_sharingBusy) return; // the work in progress says what it's doing
@@ -225,7 +225,9 @@ public sealed partial class SettingsPage : Page
         }
         if (!shared)
         {
-            SharingStatusText.Text = sharing.Problem ?? "This library is on this computer only.";
+            SharingStatusText.Text = sharing.Problem ?? (found is not null
+                ? $"Another computer keeps a library in {found.Root}. Use the shared library… replaces this computer's library with it."
+                : $"This library is on this computer only. Sharing it keeps its data in {sharing.SuggestedFolder()}.");
             SharingComputersText.Visibility = Visibility.Collapsed;
             return;
         }
@@ -235,7 +237,7 @@ public sealed partial class SettingsPage : Page
         var computers = sharing.Computers();
         var lines = new List<string>
         {
-            $"Shared through {sharing.Folder!.Root}. " + (sharing.InCharge ? "This computer is in charge." : $"{computers.FirstOrDefault(c => c.Id == inCharge)?.Name ?? "Another computer"} is in charge."),
+            $"Kept in {sharing.Folder!.Root}. " + (sharing.InCharge ? "This computer is in charge." : $"{computers.FirstOrDefault(c => c.Id == inCharge)?.Name ?? "Another computer"} is in charge."),
         };
         if (sharing.LastSynced is { } synced) lines.Add($"Last in step with the others at {synced:t}.");
         if (sharing.IsCopying) lines.Add("Writing a full copy of the library…");
@@ -275,44 +277,33 @@ public sealed partial class SettingsPage : Page
         RefreshSharing();
     }
 
-    /// <summary>A folder for the shared library, asked for with the suggested one filled in; null if cancelled.</summary>
-    private async Task<string?> AskForSharedFolderAsync(string title, string primary)
-    {
-        var sharing = App.Services.Sharing;
-        var path = await Dialogs.PromptAsync(XamlRoot, title, "A folder in your OneDrive", sharing.SuggestedFolder(), primary);
-        if (string.IsNullOrWhiteSpace(path)) return null;
-        path = Path.GetFullPath(path.Trim().Trim('"'));
-        var oneDrive = App.Services.Settings.OneDriveRoot;
-        if (oneDrive is not { Length: > 0 } || !path.StartsWith(Path.TrimEndingDirectorySeparator(oneDrive) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
-        {
-            if (!await Dialogs.ConfirmAsync(XamlRoot, "Not in OneDrive",
-                    $"{path} isn't in your OneDrive folder{(oneDrive is { Length: > 0 } ? $" ({oneDrive})" : "")}, so your other computers won't see it. Use it anyway?", "Use it"))
-                return null;
-        }
-        return path;
-    }
-
     private async void OnShareStart(object sender, RoutedEventArgs e)
     {
-        if (await AskForSharedFolderAsync("Share this library", "Share") is not { } path) return;
-        await SharingStepAsync(progress => App.Services.Sharing.StartSharingAsync(path, progress));
+        var sharing = App.Services.Sharing;
+        if (sharing.PhotosFolder() is not { } photos)
+        {
+            await Dialogs.InfoAsync(XamlRoot, "Share with my other computers", "Add the library's photo folder first (above): the library's data is kept in it.");
+            return;
+        }
+        var oneDrive = App.Services.Settings.OneDriveRoot;
+        var inOneDrive = oneDrive is { Length: > 0 } && photos.StartsWith(Path.TrimEndingDirectorySeparator(oneDrive) + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
+        if (!await Dialogs.ConfirmAsync(XamlRoot, "Share with my other computers?",
+                $"The library's data goes into a folder named {Core.Sync.LibraryFolder.FolderName} in {photos}, about the size of its thumbnails. " +
+                "OneDrive takes it to your other computers, and Photo Gallery on each one that has this photo folder uses the library from it." +
+                (inOneDrive ? "" : $"\n\n{photos} isn't in your OneDrive folder, so your other computers won't see it."), "Share"))
+            return;
+        await SharingStepAsync(progress => sharing.StartSharingAsync(progress));
     }
 
     private async void OnShareJoin(object sender, RoutedEventArgs e)
     {
-        if (await AskForSharedFolderAsync("Join a shared library", "Next") is not { } path) return;
-        if (!await Dialogs.ConfirmAsync(XamlRoot, "Join the shared library?", Services.SharingService.JoinExplanation, "Join"))
+        if (Core.Sync.LibraryFolder.Find(App.Services.Settings.LibraryRoots) is not { } folder) return;
+        if (!await Dialogs.ConfirmAsync(XamlRoot, "Use the shared library?", Services.SharingService.JoinExplanation, "Use it"))
             return;
-        await SharingStepAsync(progress => App.Services.Sharing.JoinAsync(path, progress: progress));
+        await SharingStepAsync(progress => App.Services.Sharing.JoinAsync(folder.Root, progress: progress));
         // Said wherever the user went meanwhile.
         if (Core.Sync.JoinedLibrary.IsPending(App.Services.Paths))
             App.MainWindow.ShowStatus("The shared library is ready on this computer. Settings › Restart now starts using it.", sticky: true);
-    }
-
-    private async void OnShareFind(object sender, RoutedEventArgs e)
-    {
-        if (await AskForSharedFolderAsync("Find the shared folder", "Use it") is not { } path) return;
-        await SharingStepAsync(_ => Task.Run(() => App.Services.Sharing.UseMovedFolder(path)));
     }
 
     private async void OnShareRebuild(object sender, RoutedEventArgs e)
@@ -621,6 +612,7 @@ public sealed partial class SettingsPage : Page
         RefreshRoots();
         App.Services.Indexing.RestartWatcher();
         App.Services.Indexing.RequestIndex();
+        App.Services.Sharing.LookNow(); // the folder added may have the library's data in it
     }
 
     private void OnRescan(object sender, RoutedEventArgs e) => App.Services.Indexing.RequestIndex();

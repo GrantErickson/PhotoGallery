@@ -45,43 +45,48 @@ while open, and two computers' versions of one file can't be merged.
 
 ## The library folder
 
-`OneDrive\Apps\Photo Gallery` by default, chosen when sharing starts. It must be outside the photo folders and not
-shared with anyone: it holds names, face positions, ratings, captions, the text found in photos and what's said in
-videos.
+`Photo Gallery Database`, in the library's photo folder (`OneDrive\Pictures\Photo Gallery Database`), so the photos
+and what's known about them travel together: a computer with that photo folder in its library uses the library from
+it by itself, a new one without asking. (Until 2026-12-31 it was a folder of its own, `OneDrive\Apps\Photo
+Gallery\Library`; the computer in charge moves that one in, and each computer moves its own change files into the new
+kind.) The indexer and the folder watcher skip it. It holds names, face positions, ratings, captions, the text found
+in photos and what's said in videos, so anyone the photo folder is shared with can read them.
 
 ```
-Apps\Photo Gallery\
+Pictures\Photo Gallery Database\
+  library.json                   which library this is (when and where it was shared) and the format
   README.md                      what's here and how to read it, for people and AI
   computers\
     Kitchen-3f2a\                written only by that computer
       computer.json              its name, when it last wrote, how far it has read each other computer
-      changes\
-        000000042.jsonl          its changes, one per line; never edited once written
+      changes-000000042.jsonl    its changes since the last full copy, added to in numbered batches
       thumbs\
         000117.pack              thumbnails it made, about 1,000 a pack
   copies\
-    2026-12-27-030000.000-Main-3f2a.json  a full copy: its pieces, and the last change file of each computer it includes
+    2026-12-27-030000.000-Main-3f2a.json  a full copy: its pieces, and the last batch of each computer it includes
     Media-<hash>.jsonl.gz        pieces of the copies, named by their content, shared between copies
 ```
 
-The rule that keeps OneDrive out of trouble: **every file has one writer, and no file is edited after it's written.**
-OneDrive only makes conflict copies when two computers change the same file, so it never has to here, whatever the
-file sizes. The merging happens in the app, from what the files say. (`computer.json` is the one file edited in
-place, by its one writer only.)
+The rule that keeps OneDrive out of trouble: **every file has one writer.** OneDrive only makes conflict copies when
+two computers change the same file, so it never has to here. The merging happens in the app, from what the files say.
 
-- A computer writes a change file a few seconds after a burst of changes stops: one file per burst, not per change.
-  It writes under a name readers ignore, then renames it. The last line gives the number of changes, so a
-  half-downloaded file is left for later.
-- Change files over 1 MB (a big indexing run) are gzip-compressed; the rest stay plain text.
-- Each computer deletes its own change files once a full copy includes them and every other computer heard from in
-  the last 35 days has read them; one away longer rebuilds from a copy. The four kept copies are the restore points.
-  (Until 2026-12-30 change files were kept 35 days as restore points for any moment; nothing used them, and a loop
-  that wrote 600 files overnight made the folder hard to keep tidy.) *Tidy up the shared folder*, in Settings on the
-  computer in charge, writes a copy and deletes at once. A computer still joining isn't known yet, so it can't hold
-  files back: if a newer copy appears while it joins, it starts again from that one, under the same id.
-- The computer in charge deletes pieces no kept copy lists any more.
-- A few hundred to a couple of thousand files in all. Microsoft has suggested no more than 300,000 items for the
-  OneDrive sync app, and the photos and videos already come to about 260,000, so one file per change was ruled out.
+- Each computer has one change file it adds to: a batch a few seconds after a burst of changes stops (or every minute
+  in a long one), ending with a line that gives its number and how many changes it has. A reader takes in only whole
+  batches, so one OneDrive has brought only part of waits, and remembers where the last one ended, so the next read
+  starts there. (Until 2026-12-31 each batch was a file of its own: hundreds of files came and went every day.)
+- A batch cut short by a crash is cut off before the next is added. A database copied to another computer, still
+  writing as the same one, is told apart by a writer mark in each batch's last line: the copy takes a new id.
+- After each full copy a computer starts a new change file (also once one reaches 16 MB). The old one goes once the
+  copy has it and every other computer heard from in the last 35 days has read it, so each computer deletes about one
+  file a week. One away longer rebuilds from a copy. The four kept copies are the restore points. *Tidy up the shared
+  folder*, in Settings on the computer in charge, writes a copy and deletes at once. A computer still joining isn't
+  known yet, so it can't hold files back: if a newer copy appears while it joins, it starts again from that one, under
+  the same id.
+- A full copy is a few dozen pieces: the search data, the photos with what's kept about each of them, every smaller
+  table together, and the big ones of their own. A photo's rows go in its photo's piece, so a piece only changes when
+  something about its photos did. The computer in charge deletes pieces no kept copy lists any more.
+- A few hundred files in all. Microsoft has suggested no more than 300,000 items for the OneDrive sync app, and the
+  photos and videos already come to about 260,000, so one file per change was ruled out.
 
 ## What's in the files
 
@@ -89,11 +94,11 @@ JSON lines with the database's own table and column names, times as readable UTC
 (`{OneDrive}\…`). A change file:
 
 ```
-{"file":42,"computer":"Kitchen-3f2a","format":1,"written":"2026-12-29T10:14:05.120Z"}
+{"segment":42,"computer":"Kitchen-3f2a","format":2,"made":"2026-12-29T10:14:05.120Z"}
 {"table":"Media","key":[123456],"at":"2026-12-29T10:14:03.512Z","set":{"Rating":5},"born":"2026-12-29T09:00:00.000Z Main-1a2b","rest":{"Path":"{OneDrive}\\Pictures\\2019\\Germany\\IMG_2041.jpg", …}}
 {"table":"AlbumMedia","key":[903512345678901,123456],"at":"2026-12-29T10:14:04.007Z","new":{"SortOrder":12}}
 {"table":"MediaTags","key":[123456,2718281828459045],"at":"2026-12-29T10:14:04.900Z","deleted":true}
-{"end":3}
+{"batch":42,"changes":3,"written":"2026-12-29T10:14:05.130Z","writer":"e5ebddd87e7f"}
 ```
 
 - `set`: the fields that changed, at the line's time. `rest`: the row's other fields, so a computer that doesn't have

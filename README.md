@@ -317,26 +317,28 @@ works out live in its own database.
 
 ### Sharing the library between your computers
 - **One library on several computers**, such as the main PC, a laptop and the kitchen PC. Each keeps its own copy,
-  kept in step through a folder in your OneDrive:
-  - ratings, tags, albums, people, places, edits kept in the gallery and search data all reach the other computers;
-  - a change goes out a few seconds after you stop, then takes as long as OneDrive does to deliver a small file.
+  kept in step through a folder named **`Photo Gallery Database`** in the library's photo folder (for example
+  `OneDrive\Pictures\Photo Gallery Database`):
+  - ratings, tags, albums, people, places, dates, edits kept in the gallery and search data all reach the other
+    computers;
+  - a change goes out a few seconds after you stop, then takes as long as OneDrive does to deliver it.
 - **Each computer works on its own**, also when it's offline or the others are off, and catches up when OneDrive brings
   their changes.
 - **The photos stay in OneDrive, where they are.** A computer shows thumbnails the others made, so it doesn't need
-  every photo downloaded. A photo downloads when you open it full size.
-- **Settings › Share this library…**, on the computer that has all your photos:
-  - it suggests `OneDrive\Apps\Photo Gallery\Library`, beside the app that `PhotoGallery.bat install` puts there;
+  every photo downloaded. A photo downloads when you open it full size. The folder is never indexed as photos.
+- **Settings › Share with my other computers…**, on the computer that has all your photos:
   - it first keeps a copy of the database as it was (`gallery.before-sharing-….db`, in the app's data folder);
   - it then writes a full copy of the library into the folder, about 280 MB for 250,000 photos;
   - in the background, it adds the thumbnails, about 6 GB;
   - OneDrive uploads it all, which takes a while on a home connection (6 GB is about 40 minutes at 20 Mbps up).
-- **On each other computer, joining.** Once OneDrive has brought the folder there, the first start asks *Join the
-  library shared from …?* before anything is indexed. On a computer that already has a library: **Settings › Join a
-  shared library…**.
-  - The library brings its photo folders with it, in that computer's own OneDrive: there's nothing to choose first.
-  - That computer's own library is replaced by the shared one (its database is kept, renamed).
-  - Settings shows how far it is, also after going elsewhere and back. Indexing and thumbnails wait meanwhile.
-  - It takes a few minutes for a big library, more while OneDrive downloads the full copy; then it starts again.
+- **On each other computer, nothing to set up.** A computer whose photo folder has the `Photo Gallery Database` folder
+  in it uses that library:
+  - a new computer (the first start, or one with nothing indexed yet) joins by itself, before indexing anything;
+  - a computer that already has its own library asks once, *Join the library shared from …?*. Later, **Settings › Use
+    the shared library…** does it;
+  - that computer's own library is replaced by the shared one (its database is kept, renamed);
+  - Settings shows how far it is, also after going elsewhere and back. Indexing and thumbnails wait meanwhile;
+  - it takes a few minutes for a big library, more while OneDrive downloads the full copy; then it starts again.
 - **One computer is in charge** of the jobs only one should do:
   - removing photos that are gone;
   - OneDrive's people and tags, and publishing;
@@ -345,19 +347,21 @@ works out live in its own database.
   It has to have every photo downloaded ("Always keep on this device"). Any computer adds new photos and works on the
   ones it has. *Put this computer in charge*, in Settings, hands the job over.
 - **Built so OneDrive can't mix it up:**
-  - each file in the folder has one writer and is never edited, so OneDrive never has two versions to choose between;
+  - each file in the folder has one writer, so OneDrive never has two versions to choose between;
+  - each computer adds its changes to one file of its own, in numbered batches. Another computer takes in a batch only
+    once all of it has arrived;
   - the computer in charge writes a full copy every week, or sooner once 50 MB of changes have come since the last
     one (what a computer joining reads on top of it); the last four are kept, as restore points;
-  - each computer's change files go once a full copy has them and every other computer has taken them in, checked
-    hourly. A computer not heard from in 35 days doesn't hold them back;
+  - after each full copy, each computer starts a new change file. The old one goes once the copy has it and every other
+    computer has taken it in, checked hourly. A computer not heard from in 35 days doesn't hold it back;
   - a thumbnail pack with no thumbnail left in it (all of them made again since) goes too, once every other computer
     has caught up with the one that made it;
   - *Tidy up the shared folder*, in Settings on the computer in charge, writes a full copy now and lets go of what
     nothing needs any more. Settings says how much went, and which computer the rest are waiting for;
   - *Rebuild from the full copy*, in Settings, is for a computer that was away too long.
-- **Moving the folder:** close Photo Gallery on every computer, then move it in OneDrive. Each computer then says it
-  can't find it: *Find the shared folder…*, in Settings, says where it is now. Until then that computer doesn't write
-  to the folder and doesn't do the jobs of the one in charge.
+- **From the earlier layout:** a library shared from `OneDrive\Apps\Photo Gallery\Library` moves into the photo folder
+  by itself when the computer in charge starts this version. The other computers follow once OneDrive shows it there,
+  and each moves its own change files into the new kind of file.
 - **Not yet:**
   - choosing which jobs each computer does;
   - one list of library folders for all the computers (each keeps its own, set from the library's when it joins);
@@ -378,9 +382,9 @@ works out live in its own database.
   network that have the passphrase.
 - Publishing to OneDrive is **off until you turn it on**. When on, it writes into your own OneDrive what you chose:
   captions (the text of your transcripts), tags, albums and favorites.
-- Sharing the library is **off until you turn it on**. When on, the library's data and thumbnails go into the OneDrive
-  folder you chose. That's everything the app knows about each photo, including people's names and where their faces
-  are. Anyone you share that folder with in OneDrive can read it.
+- Sharing the library is **off until you turn it on**. When on, the library's data and thumbnails go into the
+  `Photo Gallery Database` folder in your photo folder in OneDrive. That's everything the app knows about each photo,
+  including people's names and where their faces are. Anyone you share the photo folder with in OneDrive can read it.
 
 ## Getting started
 

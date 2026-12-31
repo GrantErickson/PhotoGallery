@@ -46,12 +46,13 @@ public static class JoinedLibrary
                 target.Migrate();
                 var roots = await Task.Run(() => SyncReplica.Join(manifest, folder, target, name, computer,
                     (read, of) => progress?.Report($"Reading the full copy of the library, {read * 100 / Math.Max(1, of)}% (OneDrive downloads it as it goes)…")), ct);
-                var since = ChangeFilesSince(folder, manifest);
+                var since = SyncReplica.ChangeBytesSince(folder, SyncReplica.ReadManifest(manifest));
+                var size = $"{Math.Max(1, since / 1048576.0):N0} MB";
                 var replica = new SyncReplica(target, folder)
                 {
-                    FileTakenIn = n => progress?.Report($"Taking in the changes made since the copy: {n:N0} of {since:N0} files…"),
+                    BatchTakenIn = n => progress?.Report($"Taking in the changes made since the copy (about {size}): {n:N0} done so far…"),
                 };
-                if (since > 0) progress?.Report($"Taking in the changes made since the copy: 0 of {since:N0} files…");
+                if (since > 0) progress?.Report($"Taking in the changes made since the copy (about {size})…");
                 await replica.SyncAsync(ct); // what changed since the copy was made
                 // A newer copy came meanwhile, and the change files it has may have gone with it (nothing waits for a
                 // computer still joining): from that one.
@@ -77,13 +78,6 @@ public static class JoinedLibrary
                 throw;
             }
         }
-    }
-
-    /// <summary>How many change files there are to take in on top of the copy <paramref name="manifestPath"/>.</summary>
-    private static int ChangeFilesSince(LibraryFolder folder, string manifestPath)
-    {
-        var includes = SyncReplica.ReadManifest(manifestPath).Includes;
-        return folder.ComputerIds().Sum(c => folder.ChangeFileNumbers(c).Count(n => n > includes.GetValueOrDefault(c)));
     }
 
     /// <summary>Takes back a joined library that hasn't taken the old one's place yet.</summary>

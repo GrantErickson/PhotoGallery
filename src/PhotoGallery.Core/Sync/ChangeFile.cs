@@ -19,37 +19,39 @@ internal sealed record ChangeLine(
     Stamp? Born = null,
     Dictionary<string, object?>? Rest = null);
 
-/// <summary>A change file read back: who wrote it, its number and format, and its changes.</summary>
-internal sealed record ChangeFileContent(string Computer, long Number, int Format, List<ChangeLine> Lines);
+/// <summary>
+/// One batch of a computer's changes as its change file holds it: written together, numbered one after another from 1.
+/// <see cref="End"/>: where in the file the batch ends (-1 in a compressed file). <see cref="Writer"/>: which copy of the
+/// database wrote it (<see cref="SyncReplica"/>'s writer), so a copy of one computer's disk on another can be told apart.
+/// </summary>
+internal sealed record ChangeBatch(long Number, List<ChangeLine> Lines, long End, string? Writer);
 
 /// <summary>
-/// Writes one change file: under a name readers skip, renamed into place when complete (and gzip-compressed if it came
-/// to more than <see cref="CompressAbove"/> bytes), so no computer ever reads half of one.
+/// Appends one batch to a computer's change file (starting the file, with its first line, when <c>create</c>): its
+/// changes, one per line, then the line that ends it. A reader takes in only batches that are whole, so one cut short (by
+/// a crash, or OneDrive bringing part of the file) is never half taken in. Only the computer that owns a file writes to
+/// it, and only ever at its end.
 /// </summary>
-internal sealed class ChangeFileWriter : IDisposable
+internal sealed class ChangeLogWriter : IDisposable
 {
-    internal static long CompressAbove { get; set; } = 1 << 20; // settable for tests
-
-    private readonly string _folder, _temp;
-    private readonly long _number;
     private readonly FileStream _file;
+    private readonly BufferedStream _out;
     private readonly Utf8JsonWriter _json;
     private int _count;
-    private bool _done;
 
-    public ChangeFileWriter(string folder, long number, string computer)
+    public ChangeLogWriter(string path, long first, string computer, bool create)
     {
-        Directory.CreateDirectory(folder);
-        _folder = folder;
-        _number = number;
-        _temp = Path.Combine(folder, $"~{LibraryFolder.ChangeFileName(number)}.partial");
-        _file = new FileStream(_temp, FileMode.Create, FileAccess.Write, FileShare.None);
-        _json = new Utf8JsonWriter(_file, new JsonWriterOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        _file = new FileStream(path, create ? FileMode.Create : FileMode.Open, FileAccess.Write, FileShare.Read | FileShare.Delete);
+        _file.Seek(0, SeekOrigin.End);
+        _out = new BufferedStream(_file, 1 << 16);
+        _json = new Utf8JsonWriter(_out, new JsonWriterOptions { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+        if (!create) return;
         _json.WriteStartObject();
-        _json.WriteNumber("file", number);
+        _json.WriteNumber("segment", first);
         _json.WriteString("computer", computer);
         _json.WriteNumber("format", LibraryFolder.Format);
-        _json.WriteString("written", Stamp.Time(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        _json.WriteString("made", Stamp.Time(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
         _json.WriteEndObject();
         EndLine();
     }
@@ -58,135 +60,222 @@ internal sealed class ChangeFileWriter : IDisposable
 
     public void Write(ChangeLine line)
     {
-        _json.WriteStartObject();
-        _json.WriteString("table", line.Table);
-        _json.WritePropertyName("key");
-        _json.WriteRawValue(line.Key, skipInputValidation: true);
-        _json.WriteString("at", Stamp.Time(line.At));
-        switch (line.Kind)
-        {
-            case ChangeKind.Deleted:
-                _json.WriteBoolean("deleted", true);
-                break;
-            case ChangeKind.New:
-                WriteValues("new", line.Values);
-                WriteTimes(line.Times);
-                break;
-            case ChangeKind.Set:
-                WriteValues("set", line.Values);
-                WriteTimes(line.Times);
-                _json.WriteString("born", line.Born!.Value.ToString());
-                WriteValues("rest", line.Rest ?? []);
-                break;
-        }
-        _json.WriteEndObject();
+        ChangeLineJson.Write(_json, line);
         EndLine();
         _count++;
     }
 
-    private void WriteValues(string name, Dictionary<string, object?> values)
+    /// <summary>Ends batch <paramref name="number"/> and makes sure it's on the disk; returns the file's length after it.</summary>
+    public long Commit(long number, string writer)
     {
-        _json.WritePropertyName(name);
-        SyncValues.Write(_json, values);
-    }
-
-    private void WriteTimes(Dictionary<string, long>? times)
-    {
-        if (times is not { Count: > 0 }) return;
-        _json.WriteStartObject("times");
-        foreach (var (column, clock) in times) _json.WriteString(column, Stamp.Time(clock));
+        _json.WriteStartObject();
+        _json.WriteNumber("batch", number); // first, so a reader tells this line from a change by how it starts
+        _json.WriteNumber("changes", _count);
+        _json.WriteString("written", Stamp.Time(DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()));
+        _json.WriteString("writer", writer);
         _json.WriteEndObject();
+        EndLine();
+        _out.Flush();
+        _file.Flush(flushToDisk: true);
+        return _file.Length;
     }
 
     private void EndLine()
     {
         _json.Flush();
         _json.Reset();
-        _file.WriteByte((byte)'\n');
-    }
-
-    /// <summary>Ends the file and moves it into place; returns its path.</summary>
-    public string Complete()
-    {
-        _json.WriteStartObject();
-        _json.WriteNumber("end", _count);
-        _json.WriteEndObject();
-        EndLine();
-        _json.Dispose();
-        var length = _file.Length;
-        _file.Dispose();
-        _done = true;
-
-        var final = Path.Combine(_folder, LibraryFolder.ChangeFileName(_number));
-        if (length > CompressAbove)
-        {
-            var zipped = _temp + ".gz";
-            using (var source = File.OpenRead(_temp))
-            using (var target = File.Create(zipped))
-            using (var gzip = new GZipStream(target, CompressionLevel.Optimal))
-                source.CopyTo(gzip);
-            File.Delete(_temp);
-            File.Move(zipped, final + ".gz");
-            return final + ".gz";
-        }
-        File.Move(_temp, final);
-        return final;
+        _out.WriteByte((byte)'\n');
     }
 
     public void Dispose()
     {
-        if (_done) return;
         _json.Dispose();
+        _out.Dispose();
         _file.Dispose();
-        try { File.Delete(_temp); } catch (IOException) { }
     }
 }
 
-internal static class ChangeFileReader
+/// <summary>What reading a change file found, besides the batches it handed on.</summary>
+internal sealed class ChangeLogRead
+{
+    /// <summary>Who the file's first line says wrote it (null if reading didn't start at the beginning).</summary>
+    public string? Computer { get; set; }
+    /// <summary>Written in a newer format than this version reads: nothing was taken from it.</summary>
+    public bool NewerFormat { get; set; }
+    /// <summary>The last whole batch in what was read (0 if none), and where it ends (-1 in a compressed file).</summary>
+    public long LastBatch { get; set; }
+    public long End { get; set; }
+    /// <summary>Who wrote that batch.</summary>
+    public string? LastWriter { get; set; }
+    /// <summary>Something in the file isn't as it should be: reading stopped there.</summary>
+    public string? Problem { get; set; }
+}
+
+internal static class ChangeLogReader
 {
     /// <summary>
-    /// Reads a change file; null if it isn't complete yet (OneDrive still bringing it, or a bad copy): it's tried again
-    /// later. A newer format than this version knows comes back with no lines.
+    /// Reads a change file's whole batches from <paramref name="from"/> (0: its start; a compressed file is always read
+    /// from its start), handing <paramref name="take"/> each numbered after <paramref name="after"/> until it says to stop.
+    /// What isn't whole yet (being written, or not all here) is left for next time.
     /// </summary>
-    public static ChangeFileContent? Read(string path)
+    public static ChangeLogRead Read(string path, long from, long after, Func<ChangeBatch, bool>? take = null)
     {
+        var read = new ChangeLogRead { End = from };
+        var compressed = path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase);
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        if (compressed || from > file.Length) from = 0;
+        file.Seek(from, SeekOrigin.Begin);
+        using Stream stream = compressed ? new GZipStream(file, CompressionMode.Decompress) : file;
+        var lines = new LineReader(stream, from);
+        read.End = compressed ? -1 : from;
+        var batch = new List<byte[]>();
         try
         {
-            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            using Stream stream = path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ? new GZipStream(file, CompressionMode.Decompress) : file;
-            using var reader = new StreamReader(stream, Encoding.UTF8);
-            var first = reader.ReadLine();
-            if (first is null) return null;
-            string computer;
-            long number;
-            int format;
-            using (var header = JsonDocument.Parse(first))
+            if (from == 0)
             {
-                computer = header.RootElement.GetProperty("computer").GetString()!;
-                number = header.RootElement.GetProperty("file").GetInt64();
-                format = header.RootElement.GetProperty("format").GetInt32();
+                if (!lines.Next(out var first)) return read; // not even its first line yet
+                using var header = JsonDocument.Parse(first);
+                var root = header.RootElement;
+                if (!root.TryGetProperty("segment", out _)) { read.Problem = "its first line isn't a change file's"; return read; }
+                read.Computer = root.GetProperty("computer").GetString();
+                if (root.GetProperty("format").GetInt32() > LibraryFolder.Format) { read.NewerFormat = true; return read; }
+                if (!compressed) read.End = lines.Offset;
             }
-            if (format > LibraryFolder.Format) return new ChangeFileContent(computer, number, format, []);
-
-            var lines = new List<ChangeLine>();
-            while (reader.ReadLine() is { } text)
+            while (lines.Next(out var line))
             {
-                if (text.Length == 0) continue;
-                using var doc = JsonDocument.Parse(text);
-                var root = doc.RootElement;
-                if (root.TryGetProperty("end", out var end))
-                    return end.GetInt32() == lines.Count ? new ChangeFileContent(computer, number, format, lines) : null;
-                lines.Add(ParseLine(root));
+                if (line.Length == 0) continue;
+                if (!line.Span.StartsWith("{\"batch\":"u8))
+                {
+                    batch.Add(line.ToArray()); // taken apart only if the batch is wanted
+                    continue;
+                }
+                long number;
+                int changes;
+                string? writer;
+                using (var commit = JsonDocument.Parse(line))
+                {
+                    number = commit.RootElement.GetProperty("batch").GetInt64();
+                    changes = commit.RootElement.GetProperty("changes").GetInt32();
+                    writer = commit.RootElement.TryGetProperty("writer", out var w) ? w.GetString() : null;
+                }
+                if (changes != batch.Count)
+                {
+                    read.Problem = $"batch {number} has {batch.Count} changes, not the {changes} it says";
+                    return read;
+                }
+                var end = compressed ? -1 : lines.Offset;
+                if (number > after && take is not null)
+                {
+                    var parsed = new List<ChangeLine>(batch.Count);
+                    foreach (var text in batch)
+                    {
+                        using var doc = JsonDocument.Parse(text);
+                        parsed.Add(ChangeLineJson.Parse(doc.RootElement));
+                    }
+                    if (!take(new ChangeBatch(number, parsed, end, writer))) return Done(read, number, end, writer);
+                }
+                Done(read, number, end, writer);
+                batch.Clear();
             }
-            return null; // no end line: not all of it is here yet
         }
-        catch (Exception e) when (e is IOException or JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException or FormatException)
+        catch (Exception e) when (e is JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException or FormatException)
         {
-            return null;
+            // A compressed file not all here yet ends early; anything else is noted.
+            if (!(compressed && e is InvalidDataException)) read.Problem = e.Message;
         }
+        return read;
     }
 
-    private static ChangeLine ParseLine(JsonElement root)
+    private static ChangeLogRead Done(ChangeLogRead read, long number, long end, string? writer)
+    {
+        read.LastBatch = number;
+        read.End = end;
+        read.LastWriter = writer;
+        return read;
+    }
+
+    /// <summary>A stream's whole lines (ending in a newline), and where in it the last one returned ended.</summary>
+    private sealed class LineReader(Stream stream, long offset)
+    {
+        private byte[] _buffer = new byte[1 << 16];
+        private int _start, _end;
+        private bool _ended;
+
+        public long Offset { get; private set; } = offset;
+
+        /// <summary>The next whole line, without its newline (good until the next call); false when there's none.</summary>
+        public bool Next(out ReadOnlyMemory<byte> line)
+        {
+            while (true)
+            {
+                var newline = Array.IndexOf(_buffer, (byte)'\n', _start, _end - _start);
+                if (newline >= 0)
+                {
+                    line = _buffer.AsMemory(_start, newline - _start);
+                    Offset += newline - _start + 1;
+                    _start = newline + 1;
+                    return true;
+                }
+                if (_ended) { line = default; return false; }
+                if (_start > 0)
+                {
+                    Buffer.BlockCopy(_buffer, _start, _buffer, 0, _end - _start);
+                    _end -= _start;
+                    _start = 0;
+                }
+                if (_end == _buffer.Length) Array.Resize(ref _buffer, _buffer.Length * 2);
+                var n = stream.Read(_buffer, _end, _buffer.Length - _end);
+                if (n == 0) _ended = true;
+                _end += n;
+            }
+        }
+    }
+}
+
+/// <summary>A change line in the files' JSON.</summary>
+internal static class ChangeLineJson
+{
+    public static void Write(Utf8JsonWriter json, ChangeLine line)
+    {
+        json.WriteStartObject();
+        json.WriteString("table", line.Table);
+        json.WritePropertyName("key");
+        json.WriteRawValue(line.Key, skipInputValidation: true);
+        json.WriteString("at", Stamp.Time(line.At));
+        switch (line.Kind)
+        {
+            case ChangeKind.Deleted:
+                json.WriteBoolean("deleted", true);
+                break;
+            case ChangeKind.New:
+                WriteValues(json, "new", line.Values);
+                WriteTimes(json, line.Times);
+                break;
+            case ChangeKind.Set:
+                WriteValues(json, "set", line.Values);
+                WriteTimes(json, line.Times);
+                json.WriteString("born", line.Born!.Value.ToString());
+                WriteValues(json, "rest", line.Rest ?? []);
+                break;
+        }
+        json.WriteEndObject();
+    }
+
+    private static void WriteValues(Utf8JsonWriter json, string name, Dictionary<string, object?> values)
+    {
+        json.WritePropertyName(name);
+        SyncValues.Write(json, values);
+    }
+
+    private static void WriteTimes(Utf8JsonWriter json, Dictionary<string, long>? times)
+    {
+        if (times is not { Count: > 0 }) return;
+        json.WriteStartObject("times");
+        foreach (var (column, clock) in times) json.WriteString(column, Stamp.Time(clock));
+        json.WriteEndObject();
+    }
+
+    public static ChangeLine Parse(JsonElement root)
     {
         var table = root.GetProperty("table").GetString()!;
         var key = root.GetProperty("key").GetRawText();
@@ -196,6 +285,40 @@ internal static class ChangeFileReader
         if (root.TryGetProperty("new", out var values)) return new ChangeLine(table, key, at, ChangeKind.New, SyncValues.Read(values), times);
         return new ChangeLine(table, key, at, ChangeKind.Set, SyncValues.Read(root.GetProperty("set")), times,
             Stamp.Parse(root.GetProperty("born").GetString()!), SyncValues.Read(root.GetProperty("rest")));
+    }
+}
+
+/// <summary>
+/// The first format's change files, one per batch (<c>changes\000000042.jsonl</c>, or <c>.jsonl.gz</c>): read only to
+/// move a computer's own into its change file (<see cref="SyncReplica"/>).
+/// </summary>
+internal static class OldChangeFileReader
+{
+    /// <summary>A file's number and changes; null if it isn't complete.</summary>
+    public static (long Number, List<ChangeLine> Lines)? Read(string path)
+    {
+        try
+        {
+            using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+            using Stream stream = path.EndsWith(".gz", StringComparison.OrdinalIgnoreCase) ? new GZipStream(file, CompressionMode.Decompress) : file;
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            if (reader.ReadLine() is not { } first) return null;
+            long number;
+            using (var header = JsonDocument.Parse(first)) number = header.RootElement.GetProperty("file").GetInt64();
+            var lines = new List<ChangeLine>();
+            while (reader.ReadLine() is { } text)
+            {
+                if (text.Length == 0) continue;
+                using var doc = JsonDocument.Parse(text);
+                if (doc.RootElement.TryGetProperty("end", out var end)) return end.GetInt32() == lines.Count ? (number, lines) : null;
+                lines.Add(ChangeLineJson.Parse(doc.RootElement));
+            }
+            return null;
+        }
+        catch (Exception e) when (e is IOException or JsonException or InvalidDataException or KeyNotFoundException or InvalidOperationException or FormatException)
+        {
+            return null;
+        }
     }
 }
 

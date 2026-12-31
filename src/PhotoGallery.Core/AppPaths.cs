@@ -89,8 +89,13 @@ public sealed class AppSettings
     public bool FindSimilarInBackground { get; set; } = true;
     /// <summary>FFmpeg's folder (or ffmpeg.exe), for compressing videos; null finds it on PATH or where winget put it.</summary>
     public string? FfmpegPath { get; set; }
-    /// <summary>The folder in OneDrive this library is shared through with other computers, if it is (Settings › Share this library).</summary>
+    /// <summary>
+    /// Where this computer last had the shared library's folder (in the library's photo folder, as "Photo Gallery
+    /// Database"; before that, a folder of its own, which the computer in charge moves in with the photos).
+    /// </summary>
     public string? SharedLibraryFolder { get; set; }
+    /// <summary>A shared library found in the photo folders that this computer was asked to join and didn't (not asked again).</summary>
+    public string? JoinDeclined { get; set; }
     /// <summary>Remote access (host): other computers on the network may open this library, with the passphrase.</summary>
     public bool RemoteEnabled { get; set; }
     public int RemotePort { get; set; } = 47813;

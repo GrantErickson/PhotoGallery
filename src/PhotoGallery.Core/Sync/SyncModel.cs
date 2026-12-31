@@ -44,8 +44,8 @@ public sealed class SyncResult
     /// <summary>Changes written to this computer's change files.</summary>
     public int Written { get; set; }
 
-    /// <summary>Change files read from other computers, and the changes in them taken in here.</summary>
-    public int FilesRead { get; set; }
+    /// <summary>Batches of changes read from other computers, and the changes in them taken in here.</summary>
+    public int BatchesRead { get; set; }
     public int Read { get; set; }
 
     /// <summary>Changes that couldn't be written here (see the log).</summary>

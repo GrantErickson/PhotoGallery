@@ -307,6 +307,8 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
             }, options)
         {
             ShouldIncludePredicate = (ref FileSystemEntry e) => !e.IsDirectory,
+            // A shared library's own folder is in its photo folder: its files aren't photos.
+            ShouldRecursePredicate = (ref FileSystemEntry e) => !e.FileName.Equals(Sync.LibraryFolder.FolderName, StringComparison.OrdinalIgnoreCase),
         }.Where(f => f is not null).Select(f => f!.Value);
     }
 }
