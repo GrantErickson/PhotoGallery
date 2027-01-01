@@ -75,7 +75,9 @@ public sealed class CloudSyncService(AppServices services)
                     catch (Exception ex)
                     {
                         Log.Error("OneDrive metadata sync failed", ex);
-                        messages.Add($"couldn't read tags: {ex.Message}");
+                        messages.Add(OneDriveClient.IsPassingRefusal(ex)
+                            ? "OneDrive isn't giving out tags right now, as happens at times; Photo Gallery asks again later by itself"
+                            : $"couldn't read tags: {ex.Message}");
                     }
                 }
 
@@ -97,7 +99,9 @@ public sealed class CloudSyncService(AppServices services)
                     catch (Exception ex)
                     {
                         Log.Error("OneDrive face sync failed", ex);
-                        messages.Add($"couldn't read people: {ex.Message}");
+                        messages.Add(ex is OneDriveWebUnavailableException
+                            ? "people weren't read: OneDrive needs signing in again, in Settings under Live Photos and people"
+                            : $"couldn't read people: {ex.Message}");
                     }
                 }
 

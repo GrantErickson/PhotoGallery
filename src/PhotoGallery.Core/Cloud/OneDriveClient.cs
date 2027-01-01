@@ -106,7 +106,17 @@ public sealed class OneDriveClient
         }
     }
 
-    /// <summary>GET a Graph URL as JSON, retrying throttling (429/503) with the server's Retry-After.</summary>
+    /// <summary>Graph refused a request it normally takes ("Invalid API or resource"), as it does for a while now and then.</summary>
+    public static bool IsPassingRefusal(Exception e) =>
+        e is HttpRequestException { StatusCode: System.Net.HttpStatusCode.BadRequest } && e.Message.Contains("Invalid API or resource", StringComparison.Ordinal);
+
+    /// <summary>How long to wait before asking again after such a refusal (longer each time).</summary>
+    private static readonly TimeSpan RefusalWait = TimeSpan.FromSeconds(15);
+
+    /// <summary>
+    /// GET a Graph URL as JSON, retrying throttling (429/503) with the server's Retry-After, and a few times the 400
+    /// "Invalid API or resource" Graph gives now and then for a listing it takes the rest of the time.
+    /// </summary>
     public async Task<JsonDocument> GetJsonAsync(string url, CancellationToken ct = default)
     {
         for (var attempt = 1; ; attempt++)
@@ -124,7 +134,14 @@ public sealed class OneDriveClient
                 await Task.Delay(wait, ct);
                 continue;
             }
-            throw new HttpRequestException($"Graph {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(ct)}", null, response.StatusCode);
+            var error = new HttpRequestException($"Graph {(int)response.StatusCode}: {await response.Content.ReadAsStringAsync(ct)}", null, response.StatusCode);
+            if (attempt < 4 && IsPassingRefusal(error))
+            {
+                Log.Info($"Graph refused the request (Invalid API or resource); asking again in {RefusalWait.TotalSeconds * attempt:F0}s");
+                await Task.Delay(RefusalWait * attempt, ct);
+                continue;
+            }
+            throw error;
         }
     }
 
