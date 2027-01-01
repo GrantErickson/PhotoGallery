@@ -361,7 +361,7 @@ public sealed partial class SettingsPage : Page
             RemoteStatusText.Text =
                 $"On. On the other computer, open https://{Environment.MachineName}:{port} in a browser" +
                 (addresses.Count > 0 ? $" (or {string.Join(", ", addresses)})" : "") +
-                $", or use Another computer in Photo Gallery there, with the computer name {Environment.MachineName}.\n\n" +
+                ".\n\n" +
                 $"Security code: {PhotoGallery.Remote.HostCertificate.SecurityCode(fingerprint)}\n" +
                 "The first time, check that the other computer shows this same code. Browsers warn that the connection isn't private " +
                 "(this PC made its own certificate): the certificate's SHA-256 fingerprint there should begin with the code.\n\n" +

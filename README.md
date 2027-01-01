@@ -304,9 +304,8 @@ works out live in its own database.
   - videos and Live Photos;
   - details: place, people, tags, albums, text in the photo, what's said in a video, with a find box;
   - similar photos, star ratings, and downloading the original.
-- **In a browser** (any computer, tablet or phone) at `https://<computer name>:47813`, or in **Photo Gallery on the
-  other computer**: *Another computer* at the bottom of the menu. There, the title bar's search box searches the
-  other computer's photos.
+- **In a browser** (any computer, tablet or phone) at `https://<computer name>:47813`. A computer with Photo Gallery
+  and your OneDrive doesn't need this: it has the library itself (see the shared library, below).
 - **The main PC does the work**: searching by description on its graphics card, decoding HEIC for browsers,
   fetching Live Photo videos from OneDrive. The other computer needs nothing installed but a browser.
 - **Off until you turn it on** (Settings › Remote access, with a passphrase). Other computers can browse, search,
@@ -471,12 +470,8 @@ dotnet run --project src/PhotoGallery.App
 1. On the computer with the library: **Settings › Remote access**. Set a passphrase (a few words work well), then
    turn it on. Settings shows the address and a **security code**. If Windows asks whether Photo Gallery may use the
    network, allow it on **private** networks. The network itself has to be set to *Private* in Windows.
-2. On the other computer, either:
-   - open `https://<computer name>:47813` in a browser, accept the warning about the certificate, and enter the
-     passphrase; or
-   - in Photo Gallery, choose **Another computer** (bottom of the menu), enter the computer's name and the
-     passphrase, and check that the security code matches. It can remember the passphrase (in Windows' Credential
-     Manager) and open the other computer's photos at start.
+2. On the other computer, open `https://<computer name>:47813` in a browser, accept the warning about the
+   certificate, and enter the passphrase.
 3. The main PC has to be on and awake, with Photo Gallery running.
 4. To test it from another computer (with a Claude Code agent there), follow
    [docs/remote-testing.md](docs/remote-testing.md). `dotnet run --project tools/PhotoGallery.Cli -- remote-check

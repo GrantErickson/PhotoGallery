@@ -179,6 +179,9 @@ Open `https://<HOST>:47813`. You can do these by hand through Grant, or drive Ed
 | B17 | Sign out (top right) | Back to the sign-in page. |
 
 ### A: in Photo Gallery on the tester (*Another computer*)
+> The *Another computer* page was removed from Photo Gallery (a computer with the app has the shared library itself).
+> Skip this section and the "in the app on the tester" rows below; test in a browser.
+
 Start Photo Gallery with `PhotoGallery.bat`, then choose **Another computer** at the bottom of the menu.
 
 | Id | Do | Expect |

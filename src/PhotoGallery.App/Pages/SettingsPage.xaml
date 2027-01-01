@@ -178,7 +178,7 @@
             <StackPanel Spacing="8">
                 <TextBlock Text="Remote access" Style="{StaticResource SubtitleTextBlockStyle}" />
                 <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
-                           Text="Let other computers on your network browse, search and view this library: in a web browser, or in Photo Gallery on that computer (Another computer, at the bottom of the menu). This PC does the work (searching, decoding photos, fetching Live Photo videos), so it has to be on. Only computers on your local network can connect, only with the passphrase, and the connection is encrypted. They can always look and rate; changing anything else is a separate choice below." />
+                           Text="Let other computers on your network browse, search and view this library in a web browser. This PC does the work (searching, decoding photos, fetching Live Photo videos), so it has to be on. Only computers on your local network can connect, only with the passphrase, and the connection is encrypted. They can always look and rate; changing anything else is a separate choice below." />
                 <StackPanel Orientation="Horizontal" Spacing="8">
                     <PasswordBox x:Name="RemotePassphraseBox" Width="300" PlaceholderText="New passphrase (8 characters or more)" KeyDown="OnRemotePassphraseKeyDown" />
                     <Button x:Name="RemotePassphraseButton" Content="Set passphrase" Click="OnSetRemotePassphrase" />

@@ -603,7 +603,7 @@ public sealed class SharingService(AppServices services)
 
     public JoinOffer? OfferToJoin()
     {
-        if (_replica is not null || FolderMissing || JoinedLibrary.IsPending(services.Paths) || services.Settings.RemoteOpenAtStart || IsJoining) return null;
+        if (_replica is not null || FolderMissing || JoinedLibrary.IsPending(services.Paths) || IsJoining) return null;
         bool empty;
         using (var db = services.Database.Open())
         {
