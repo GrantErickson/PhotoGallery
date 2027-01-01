@@ -400,6 +400,27 @@ public sealed partial class MainWindow : Window
         }
     }
 
+    /// <summary>To start again (<see cref="App.Restart"/>): edits kept only in the gallery are still here when it's back.</summary>
+    public void CloseWithoutAsking()
+    {
+        _closeConfirmed = true;
+        Close();
+    }
+
+    /// <summary>A newer Photo Gallery is on this computer (<paramref name="build"/>), or no longer (null).</summary>
+    public void ShowUpdate(string? build)
+    {
+        UpdatePanel.Visibility = build is null ? Visibility.Collapsed : Visibility.Visible;
+        ToolTipService.SetToolTip(UpdatePanel, build is null ? null
+            : $"Photo Gallery {build} came through OneDrive. Restart now starts it; otherwise it starts the next time you open Photo Gallery.");
+    }
+
+    private void OnRestartToUpdate(object sender, RoutedEventArgs e)
+    {
+        UpdateRestartButton.IsEnabled = false;
+        App.Restart();
+    }
+
     public IntPtr Handle => WinRT.Interop.WindowNative.GetWindowHandle(this);
 
     /// <summary>A new computer's first start: join the library shared in OneDrive instead of starting one here? Joining shows Settings.</summary>

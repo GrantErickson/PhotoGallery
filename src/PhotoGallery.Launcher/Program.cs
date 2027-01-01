@@ -38,6 +38,12 @@ internal static class Program
         Application.EnableVisualStyles();
         try
         {
+            // The app starting again (its Restart now): once it has ended, as its files can't be replaced while it runs.
+            if (args.Length >= 2 && args[0] == "--after" && int.TryParse(args[1], out var app))
+            {
+                WaitForExit(app);
+                args = args.Skip(2).ToArray();
+            }
             var release = ReleaseFile.Read(ReleaseList);
             var mine = ReleaseFile.Read(LocalList);
             var haveCopy = mine is not null && File.Exists(LocalExe);
@@ -145,7 +151,7 @@ internal static class Program
                     if (!keep.Contains(path.Substring(Local.Length + 1)))
                         File.Delete(path);
                 release.Write(LocalList);
-                Directory.Delete(Staging, recursive: true);
+                if (Directory.Exists(Staging)) Directory.Delete(Staging, recursive: true); // none when no file changed
             }
             catch (Exception e)
             {
@@ -310,8 +316,29 @@ internal static class Program
     private static int Start(string[] args)
     {
         var arguments = string.Join(" ", args.Select(a => a.Length > 0 && a.IndexOfAny([' ', '\t', '"']) < 0 ? a : "\"" + a.Replace("\"", "\\\"") + "\""));
-        Process.Start(new ProcessStartInfo(LocalExe, arguments) { WorkingDirectory = Local, UseShellExecute = false })?.Dispose();
+        var start = new ProcessStartInfo(LocalExe, arguments) { WorkingDirectory = Local, UseShellExecute = false };
+        // Where the newer releases come, for the app to say when one has arrived, and to start again through here.
+        start.EnvironmentVariables["PHOTOGALLERY_LAUNCHER"] = Application.ExecutablePath;
+        Process.Start(start)?.Dispose();
         return 0;
+    }
+
+    /// <summary>How long the app may take to put its work away and end, when it starts again.</summary>
+    private static readonly TimeSpan Closing = TimeSpan.FromMinutes(2);
+
+    private static void WaitForExit(int id)
+    {
+        try
+        {
+            using var process = Process.GetProcessById(id);
+            if (!process.WaitForExit((int)Closing.TotalMilliseconds))
+                Log($"Photo Gallery (process {id}) was still closing after {Closing.TotalMinutes:N0} minutes; going on without it.");
+        }
+        catch (ArgumentException) { } // ended already
+        catch (Exception e) when (e is InvalidOperationException or System.ComponentModel.Win32Exception)
+        {
+            Log($"Couldn't wait for Photo Gallery (process {id}) to close: {e.Message}");
+        }
     }
 
     private static bool IsRunning()

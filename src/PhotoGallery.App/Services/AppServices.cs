@@ -108,6 +108,8 @@ public sealed class AppServices
     public AppPaths Paths { get; }
     /// <summary>Held by the copy of the app that does the background work (see <see cref="BackgroundWorkLock"/>).</summary>
     public BackgroundWorkLock BackgroundWork { get; }
+    /// <summary>A newer Photo Gallery arriving through OneDrive while this copy is open.</summary>
+    public UpdateService Updates { get; } = new();
     /// <summary>
     /// This copy indexes, syncs, serves remote access and works through the backlogs; otherwise another copy open on the
     /// same data does, and this one only does what's asked of it on screen.

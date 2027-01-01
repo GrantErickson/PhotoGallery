@@ -72,7 +72,8 @@ computer (about 650 MB, which OneDrive may have to download first) and adds Phot
 that, start it from the Start menu.
 
 When a newer Photo Gallery is put here (PhotoGallery.bat install, on the computer it's built on), each computer picks
-it up the next time it starts Photo Gallery.
+it up the next time it starts Photo Gallery. One that has Photo Gallery open says so in its status bar, with Restart
+now, once OneDrive has brought all of it.
 
   app\                 the app
   release.txt          the list of its files

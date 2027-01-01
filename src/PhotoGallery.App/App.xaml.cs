@@ -67,11 +67,15 @@ public partial class App : Application
             Task.Run(_services.Remote.StopAsync).Wait(TimeSpan.FromSeconds(3)); // off the UI thread: its awaits would need it
             _services.Similar.Dispose();
             _services.Thumbnails.Dispose();
+            if (_restarting) StartAgain(_services.Updates.Launcher!);
         };
         _window.Activate();
         // An album shared (or published) has reached OneDrive: said wherever the user is by then.
         var window = _window;
-        _services.DateWriting.Finished += (written, kept) => window.DispatcherQueue?.TryEnqueue(() => window.ShowStatus(ChangingDates.Written(written, kept)));
+        // A newer Photo Gallery arriving through OneDrive: Restart now, in the status bar, takes it.
+        _services.Updates.ReadyChanged += build => window.DispatcherQueue?.TryEnqueue(() => window.ShowUpdate(build));
+        _services.Updates.Start();
+        _services.DateWriting.Finished +=(written, kept) => window.DispatcherQueue?.TryEnqueue(() => window.ShowStatus(ChangingDates.Written(written, kept)));
         _services.Publishing.AlbumsArrived += names => window.DispatcherQueue?.TryEnqueue(() => window.ShowStatus(names.Count == 1
             ? $"“{names[0]}” is in OneDrive now. Its Share button opens it there, to choose who can see it."
             : $"{names.Count:N0} albums are in OneDrive now."));
@@ -116,12 +120,48 @@ public partial class App : Application
         {
             await services.Sharing.JoinAsync(offer.Folder);
             services.SaveSettings();
-            Microsoft.Windows.AppLifecycle.AppInstance.Restart(PhotoGallery.Core.AppPaths.RestartArguments);
+            Restart();
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException
                                       or System.Text.Json.JsonException or Microsoft.Data.Sqlite.SqliteException)
         {
             _window?.ShowStatus($"Joining the shared library didn't work: {e.Message}", sticky: true);
+        }
+    }
+
+    private static bool _restarting;
+
+    /// <summary>
+    /// Starts the app again. The everyday copy closes (as if closed by hand, so its work is put away as usual), and the
+    /// launcher starts it once it has gone, bringing it up to date first when a newer Photo Gallery is in OneDrive. Any
+    /// other copy starts again as it is.
+    /// </summary>
+    public static void Restart()
+    {
+        _services?.SaveSettings();
+        if (_services?.Updates.Launcher is not null && _window is { } window)
+        {
+            _restarting = true;
+            window.CloseWithoutAsking(); // the launcher starts once it's closed, in Closed
+            return;
+        }
+        // A copy with its own data folder names it, so the new one can't open the usual data instead.
+        Microsoft.Windows.AppLifecycle.AppInstance.Restart(PhotoGallery.Core.AppPaths.RestartArguments);
+    }
+
+    /// <summary>The launcher, told to wait for this copy to end: its files can't be replaced while it runs.</summary>
+    private static void StartAgain(string launcher)
+    {
+        var arguments = $"--after {Environment.ProcessId} {PhotoGallery.Core.AppPaths.RestartArguments}".TrimEnd();
+        try
+        {
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(launcher, arguments) { UseShellExecute = true })?.Dispose();
+            PhotoGallery.Core.Log.Info($"Starting again through {launcher}, which takes a newer Photo Gallery if there is one");
+        }
+        catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
+        {
+            PhotoGallery.Core.Log.Error($"Couldn't start {launcher}: starting this copy again as it is", e);
+            Microsoft.Windows.AppLifecycle.AppInstance.Restart(PhotoGallery.Core.AppPaths.RestartArguments);
         }
     }
 

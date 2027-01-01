@@ -416,6 +416,11 @@ Gallery`, then starts it. Run it again to update; close Photo Gallery first.
   app's files yet, it waits for them, showing how far OneDrive has got; closing that window stops it.
 - **Updates arrive by themselves.** Each start checks the folder first and copies only what changed, a few MB for most
   updates. An update waits while Photo Gallery is open on that computer, or while OneDrive is still bringing it.
+- **An update that arrives while Photo Gallery is open** is announced in the status bar, once OneDrive has brought all
+  of it: *A new version of Photo Gallery is ready. Restart now*. Restart now closes Photo Gallery as closing it by hand
+  would, and it opens again on the new version a moment later. Otherwise the update is taken the next time Photo
+  Gallery starts. Photo Gallery looks for one a minute after it starts, then every 5 minutes. The other **Restart now**
+  buttons, in Settings, take an update that's there too.
 - **What it did** is in `launcher.log`, in `%LocalAppData%\PhotoGallery`: each update, and any file OneDrive couldn't
   download.
 - **Each computer runs its own copy**, in `%LocalAppData%\Programs\PhotoGallery`, never the one in OneDrive. That way an

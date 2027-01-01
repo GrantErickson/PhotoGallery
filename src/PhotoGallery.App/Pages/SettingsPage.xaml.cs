@@ -179,12 +179,7 @@ public sealed partial class SettingsPage : Page
         ThemeRestart.Visibility = Visibility.Visible;
     }
 
-    private void OnRestart(object sender, RoutedEventArgs e)
-    {
-        App.Services.SaveSettings();
-        // A copy with its own data folder names it, so the new one can't open the usual data instead.
-        Microsoft.Windows.AppLifecycle.AppInstance.Restart(Core.AppPaths.RestartArguments);
-    }
+    private void OnRestart(object sender, RoutedEventArgs e) => App.Restart();
 
     // ---------- Sharing the library ----------
 
