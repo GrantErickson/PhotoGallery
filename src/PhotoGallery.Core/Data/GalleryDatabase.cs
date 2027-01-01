@@ -487,6 +487,11 @@ public sealed class GalleryDatabase
         ALTER TABLE Media ADD COLUMN DateWrite INTEGER NOT NULL DEFAULT 0;
         CREATE INDEX IX_Media_DateWrite ON Media(DateWrite) WHERE DateWrite = 1;
         """,
+        // v30: people set aside for later in Who's this? (PeopleRepository.SetLater): when (Unix seconds, local time, as
+        // Media.DateTaken). They come back to reviewing once they're in a photo taken after it; no name is kept.
+        """
+        ALTER TABLE People ADD COLUMN Later INTEGER;
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

@@ -10,8 +10,17 @@ public sealed class PersonRow
     public long Count { get; init; }
     /// <summary>"Not someone I know" (or hidden in OneDrive): left out of People and of reviewing.</summary>
     public bool Hidden { get; init; }
-    /// <summary>"Known, but don't tag": left out of reviewing until named after all. Kept on this PC only.</summary>
+    /// <summary>"Known, but don't tag": left out of reviewing until named after all. Not sent to OneDrive.</summary>
     public bool NotTagged { get; init; }
+    /// <summary>
+    /// Set aside for later, with no name, and not in a photo taken since: left out of reviewing until they are (someone
+    /// seen again), or until looked at again from People. Not sent to OneDrive.
+    /// </summary>
+    public bool Later { get; init; }
+    /// <summary>When they were last set aside for later (as photos' dates are kept), also once they're back in reviewing.</summary>
+    public long? LaterSince { get; init; }
+    /// <summary>In reviewing, ordered by recent photos (<see cref="PeopleRepository.GetToReview"/>): how many were taken since then.</summary>
+    public long Recent { get; init; }
     /// <summary>A photo to represent the person: the one OneDrive uses, else the one with the fewest other people in it.</summary>
     public long? CoverMediaId { get; init; }
 
@@ -68,14 +77,25 @@ public sealed class PeopleRepository(GalleryDatabase database)
     /// <summary>Raised (on the calling thread) after a name or merge was queued for OneDrive.</summary>
     public event Action? ChangesQueued;
 
+    /// <summary>
+    /// In SQL, for People as p: set aside for later, still unnamed, and not in a photo taken since. (Once they are,
+    /// they're someone met again: back in reviewing.)
+    /// </summary>
+    private const string WaitingLater =
+        "(p.Later IS NOT NULL AND p.Name IS NULL AND NOT EXISTS (SELECT 1 FROM MediaFaces lf JOIN Media lm ON lm.Id = lf.MediaId " +
+        "WHERE lf.PersonId = p.Id AND lm.DateTaken > p.Later))";
+
+    /// <summary>A time as photos' dates are kept: Unix seconds of the local time.</summary>
+    public static long LocalSeconds(DateTime local) => (long)(DateTime.SpecifyKind(local, DateTimeKind.Unspecified) - DateTime.UnixEpoch).TotalSeconds;
+
     public List<PersonRow> GetPeople(bool includeHidden = false)
     {
         using var db = database.Open();
         return db.Query<PersonRow>(
-            """
+            $"""
             WITH counts AS (SELECT PersonId, count(*) AS Count FROM MediaFaces GROUP BY PersonId),
                  crowd AS (SELECT MediaId, count(*) AS Faces FROM MediaFaces GROUP BY MediaId)
-            SELECT p.Id, p.Name, c.Count, p.Hidden, p.NotTagged,
+            SELECT p.Id, p.Name, c.Count, p.Hidden, p.NotTagged, {WaitingLater} AS Later, p.Later AS LaterSince,
                    (SELECT f.MediaId FROM MediaFaces f JOIN crowd ON crowd.MediaId = f.MediaId JOIN Media m ON m.Id = f.MediaId
                      WHERE f.PersonId = p.Id AND m.IsHidden = 0
                      ORDER BY coalesce(m.OneDriveItemId = p.OneDriveCoverItemId, 0) DESC,
@@ -124,22 +144,28 @@ public sealed class PeopleRepository(GalleryDatabase database)
     {
         using var db = database.Open();
         return db.QuerySingleOrDefault<PersonRow>(
-            "SELECT p.Id, p.Name, (SELECT count(*) FROM MediaFaces WHERE PersonId = p.Id) AS Count, p.Hidden, p.NotTagged FROM People p WHERE p.Id = @personId",
+            $"SELECT p.Id, p.Name, (SELECT count(*) FROM MediaFaces WHERE PersonId = p.Id) AS Count, p.Hidden, p.NotTagged, {WaitingLater} AS Later, p.Later AS LaterSince FROM People p WHERE p.Id = @personId",
             new { personId });
     }
 
-    /// <summary>Unnamed people still to be looked at (not hidden, not "known, but don't tag"), most photos first.</summary>
-    public List<PersonRow> GetToReview()
+    /// <summary>
+    /// Unnamed people still to be looked at (not hidden, not "known, but don't tag", not waiting for later), most photos
+    /// first: of all their photos, or with <paramref name="recentSince"/> (a date as photos have them, see
+    /// <see cref="LocalSeconds"/>) of those taken since then (<see cref="PersonRow.Recent"/>), so the people around now
+    /// come before those in many old photos. Those in none since then follow, most photos first.
+    /// </summary>
+    public List<PersonRow> GetToReview(long? recentSince = null)
     {
         using var db = database.Open();
         return db.Query<PersonRow>(
-            """
-            SELECT p.Id, p.Name, count(*) AS Count, p.Hidden, p.NotTagged
-            FROM People p JOIN MediaFaces f ON f.PersonId = p.Id
-            WHERE p.Name IS NULL AND p.Hidden = 0 AND p.NotTagged = 0
+            $"""
+            SELECT p.Id, p.Name, count(*) AS Count, p.Hidden, p.NotTagged, p.Later AS LaterSince,
+                   coalesce(sum(m.DateTaken >= @recentSince), 0) AS Recent
+            FROM People p JOIN MediaFaces f ON f.PersonId = p.Id JOIN Media m ON m.Id = f.MediaId
+            WHERE p.Name IS NULL AND p.Hidden = 0 AND p.NotTagged = 0 AND NOT {WaitingLater}
             GROUP BY p.Id
-            ORDER BY Count DESC, p.Id
-            """).AsList();
+            ORDER BY Recent DESC, Count DESC, p.Id
+            """, new { recentSince }).AsList();
     }
 
     /// <summary>
@@ -187,7 +213,8 @@ public sealed class PeopleRepository(GalleryDatabase database)
             """
             UPDATE People SET Name = @name, NameFromOneDrive = 0,
                               Hidden = CASE WHEN @name IS NULL THEN Hidden ELSE 0 END,
-                              NotTagged = CASE WHEN @name IS NULL THEN NotTagged ELSE 0 END
+                              NotTagged = CASE WHEN @name IS NULL THEN NotTagged ELSE 0 END,
+                              Later = CASE WHEN @name IS NULL THEN Later ELSE NULL END
             WHERE Id = @personId
             """, new { personId, name }, tx);
         var mediaIds = db.Query<long>("SELECT MediaId FROM MediaFaces WHERE PersonId = @personId", new { personId }, tx).AsList();
@@ -198,18 +225,30 @@ public sealed class PeopleRepository(GalleryDatabase database)
         if (queued) ChangesQueued?.Invoke();
     }
 
-    /// <summary>"Not someone I know" (or back again). Kept on this PC only.</summary>
+    /// <summary>"Not someone I know" (or back again). Not sent to OneDrive.</summary>
     public void SetHidden(long personId, bool hidden)
     {
         using var db = database.Open();
-        db.Execute("UPDATE People SET Hidden = @hidden WHERE Id = @personId", new { personId, hidden });
+        db.Execute("UPDATE People SET Hidden = @hidden, Later = CASE WHEN @hidden THEN NULL ELSE Later END WHERE Id = @personId", new { personId, hidden });
     }
 
-    /// <summary>"Known, but don't tag" (or back to be looked at). Kept on this PC only.</summary>
+    /// <summary>"Known, but don't tag" (or back to be looked at). Not sent to OneDrive.</summary>
     public void SetNotTagged(long personId, bool notTagged)
     {
         using var db = database.Open();
-        db.Execute("UPDATE People SET NotTagged = @notTagged WHERE Id = @personId", new { personId, notTagged });
+        db.Execute("UPDATE People SET NotTagged = @notTagged, Later = CASE WHEN @notTagged THEN NULL ELSE Later END WHERE Id = @personId", new { personId, notTagged });
+    }
+
+    /// <summary>
+    /// Sets someone aside for later, with no name (or, with <paramref name="later"/> false, back to be looked at now):
+    /// out of reviewing and of People until they're in a photo taken after <paramref name="now"/> (the local time;
+    /// now when null). For people who may be met again, and needn't be known here if they aren't. Not sent to OneDrive.
+    /// </summary>
+    public void SetLater(long personId, bool later, DateTime? now = null)
+    {
+        using var db = database.Open();
+        db.Execute("UPDATE People SET Later = @at, Hidden = CASE WHEN @later THEN 0 ELSE Hidden END, NotTagged = CASE WHEN @later THEN 0 ELSE NotTagged END WHERE Id = @personId",
+            new { personId, later, at = later ? LocalSeconds(now ?? DateTime.Now) : (long?)null });
     }
 
     /// <summary>

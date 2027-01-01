@@ -167,14 +167,18 @@ works out live in its own database.
 
 ### People, places and the map
 - **People from OneDrive**: the names you gave and the people OneDrive merged, with face positions and avatars.
-- **Who's this?** (People › Who's this?) goes through the people OneDrive found but nobody named, most photos first,
-  with a few of their faces from over the years. Type a name, or pick someone already named to join them. Names and
-  joins go back to OneDrive too, the way OneDrive's own People page sends them: right away, or when OneDrive is
-  connected again (Settings shows anything waiting or refused). Or set someone aside, on this PC only:
+- **Who's this?** (People › Who's this?) goes through the people OneDrive found but nobody named, with a few of their
+  faces from over the years. The people in the most photos come first: of all time, or of the last year or the last
+  3 months, so the people around you now come before those in many old photos. Type a name, or pick someone already
+  named to join them. Names and joins go back to OneDrive too, the way OneDrive's own People page sends them: right
+  away, or when OneDrive is connected again (Settings shows anything waiting or refused). Or set someone aside, which
+  isn't sent to OneDrive:
+  - **Later, if we see them again**: out of Who's this? and People, with no name kept. They come back to Who's this?
+    once they're in a photo taken after the day you set them aside;
   - **Known, but don't tag**: out of the way until you name them after all;
   - **Not someone I know**: left out of People.
 
-  People › Show has both, to change your mind. Right-click anyone on People to name, join or set them aside.
+  People › Show has all three, to change your mind. Right-click anyone on People to name, join or set them aside.
 - **Place names**:
   - **your places**: a centre and a radius you draw on the map, e.g. "Home" or "Grandma's";
   - OneDrive's place names, and the nearest town from GeoNames' offline list;

@@ -18,6 +18,12 @@
         <StackPanel Orientation="Horizontal" Spacing="16">
             <TextBlock Text="Who's this?" Style="{StaticResource TitleTextBlockStyle}" />
             <TextBlock x:Name="ProgressText" VerticalAlignment="Center" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
+            <ComboBox x:Name="OrderBox" VerticalAlignment="Center" SelectionChanged="OnOrderChanged"
+                      ToolTipService.ToolTip="Who comes first: the people in the most photos ever, or in the most taken lately">
+                <x:String>Most photos first</x:String>
+                <x:String>Most photos in the last year first</x:String>
+                <x:String>Most photos in the last 3 months first</x:String>
+            </ComboBox>
         </StackPanel>
 
         <StackPanel Grid.Row="1" Orientation="Horizontal" Spacing="12">
@@ -64,19 +70,25 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Click="OnNotTagged" ToolTipService.ToolTip="You know them, but they don't need tagging. Stays on this PC; People › Known, not tagged has them if you change your mind.">
+                <Button Click="OnLater" AutomationProperties.Name="Later, if we see them again" ToolTipService.ToolTip="Sets them aside with no name. They come back here once they're in a photo taken after today; People › Set aside for later has them meanwhile. Not sent to OneDrive.">
+                    <StackPanel Orientation="Horizontal" Spacing="6">
+                        <FontIcon Glyph="&#xE823;" FontSize="14" />
+                        <TextBlock Text="Later, if we see them again" />
+                    </StackPanel>
+                </Button>
+                <Button Click="OnNotTagged" AutomationProperties.Name="Known, but don't tag" ToolTipService.ToolTip="You know them, but they don't need tagging. Not sent to OneDrive; People › Known, not tagged has them if you change your mind.">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon Glyph="&#xE8F8;" FontSize="14" />
                         <TextBlock Text="Known, but don't tag" />
                     </StackPanel>
                 </Button>
-                <Button Click="OnStranger" ToolTipService.ToolTip="Leaves them out of People. Stays on this PC; People › Not someone I know has them.">
+                <Button Click="OnStranger" AutomationProperties.Name="Not someone I know" ToolTipService.ToolTip="Leaves them out of People. Not sent to OneDrive; People › Not someone I know has them.">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon Glyph="&#xE7BA;" FontSize="14" />
                         <TextBlock Text="Not someone I know" />
                     </StackPanel>
                 </Button>
-                <Button Content="Skip" Click="OnSkip" ToolTipService.ToolTip="Decide later" />
+                <Button Content="Skip" Click="OnSkip" ToolTipService.ToolTip="Leaves them in this list, for next time" />
             </StackPanel>
             <TextBlock x:Name="SendText" Grid.Column="1" VerticalAlignment="Center" HorizontalAlignment="Right" TextTrimming="CharacterEllipsis"
                        Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
@@ -84,7 +96,7 @@
                 <Button x:Name="PreviousButton" Click="OnPrevious" ToolTipService.ToolTip="The one before" IsEnabled="False">
                     <FontIcon Glyph="&#xE76B;" FontSize="14" />
                 </Button>
-                <Button x:Name="NextButton" Click="OnSkip" ToolTipService.ToolTip="Next (decide later)">
+                <Button x:Name="NextButton" Click="OnSkip" ToolTipService.ToolTip="Next (leaves them in this list)">
                     <FontIcon Glyph="&#xE76C;" FontSize="14" />
                 </Button>
             </StackPanel>

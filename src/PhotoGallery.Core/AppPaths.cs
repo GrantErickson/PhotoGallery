@@ -61,6 +61,8 @@ public sealed class AppSettings
     public string? OneDriveRoot { get; set; }
     public string ClientId { get; set; } = DefaultClientId;
     public bool IncludeScreenshots { get; set; }
+    /// <summary>Who's this? goes through people by: 0 all their photos, 1 those of the last year, 2 of the last three months.</summary>
+    public int ReviewOrder { get; set; }
     /// <summary>The OneDrive web session (for Live Photo videos) has been connected. The token itself is never stored.</summary>
     public bool OneDriveWebConnected { get; set; }
     /// <summary>Publish to OneDrive: captions made from video transcripts, on the videos there.</summary>

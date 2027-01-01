@@ -41,9 +41,10 @@ public sealed class FaceSampleTile(FaceSample sample) : Observable
 }
 
 /// <summary>
-/// Goes through the people OneDrive found but nobody named, most photos first: name them (here and in OneDrive), join
-/// them to someone already named (here and in OneDrive), or set them aside as known but not worth tagging, or as not
-/// someone you know (those two stay on this PC, and People has them to change your mind).
+/// Goes through the people OneDrive found but nobody named, most photos first (of all time, or of those taken lately):
+/// name them (here and in OneDrive), join them to someone already named (here and in OneDrive), or set them aside: for
+/// later (no name; back here once they're in a newer photo), as known but not worth tagging, or as not someone you know.
+/// Setting aside isn't sent to OneDrive, and People has them to change your mind.
 /// </summary>
 public sealed partial class WhoPage : Page
 {
@@ -65,6 +66,7 @@ public sealed partial class WhoPage : Page
     {
         InitializeComponent();
         NavigationCacheMode = NavigationCacheMode.Required; // back from a person's photos to the same place
+        OrderBox.SelectedIndex = Math.Clamp(S.Settings.ReviewOrder, 0, 2);
         S.PeopleChanges.StateChanged += () => DispatcherQueue?.TryEnqueue(ShowSending);
     }
 
@@ -75,7 +77,26 @@ public sealed partial class WhoPage : Page
         _named = named;
         if (_loaded) return;
         _loaded = true;
-        _queue = await Task.Run(S.People.GetToReview);
+        var since = RecentSince();
+        _queue = await Task.Run(() => S.People.GetToReview(since));
+        Show(0);
+    }
+
+    /// <summary>With people ordered by their recent photos: the date those are counted from (as photos' dates are kept).</summary>
+    private long? RecentSince() => OrderBox.SelectedIndex switch
+    {
+        1 => PeopleRepository.LocalSeconds(DateTime.Now.AddYears(-1)),
+        2 => PeopleRepository.LocalSeconds(DateTime.Now.AddMonths(-3)),
+        _ => null,
+    };
+
+    private async void OnOrderChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!_loaded) return; // being set up
+        S.Settings.ReviewOrder = OrderBox.SelectedIndex;
+        S.SaveSettings();
+        var since = RecentSince();
+        _queue = await Task.Run(() => S.People.GetToReview(since));
         Show(0);
     }
 
@@ -128,7 +149,16 @@ public sealed partial class WhoPage : Page
         {
             var (samples, span) = await Task.Run(() => (S.People.GetFaceSamples(person.Id, SampleCount), S.People.GetSpan(person.Id)), ct);
             if (ct.IsCancellationRequested) return;
-            AboutText.Text = span is (var first, var last) ? $"In photos from {Year(first)}{(Year(last) != Year(first) ? $" to {Year(last)}" : "")}" : "";
+            var about = new List<string>();
+            if (span is (var first, var last)) about.Add($"In photos from {Year(first)}{(Year(last) != Year(first) ? $" to {Year(last)}" : "")}");
+            if (OrderBox.SelectedIndex > 0 && index < _queue.Count && _queue[index].Id == person.Id)
+            {
+                var period = OrderBox.SelectedIndex == 1 ? "year" : "3 months";
+                about.Add(_queue[index].Recent is > 0 and var recent ? $"{recent:N0} in the last {period}" : $"none in the last {period}");
+            }
+            if (person is { Later: false, LaterSince: { } aside })
+                about.Add($"set aside for later in {DateTime.UnixEpoch.AddSeconds(aside).ToString("MMM yyyy", CultureInfo.CurrentCulture)}, and in photos since");
+            AboutText.Text = string.Join(" · ", about);
             var tiles = samples.Select(s => new FaceSampleTile(s)).ToList();
             Faces.ItemsSource = tiles;
             foreach (var tile in tiles) _ = tile.LoadAsync(ct);
@@ -241,7 +271,15 @@ public sealed partial class WhoPage : Page
         Go(1);
     }
 
-    // ---------- Setting aside (on this PC only) ----------
+    // ---------- Setting aside (not sent to OneDrive) ----------
+
+    private void OnLater(object sender, RoutedEventArgs e)
+    {
+        if (_current is not { } person) return;
+        S.People.SetLater(person.Id, true); // no name; back here once they're in a photo taken after now
+        Decide(person, "Set aside for later");
+        Go(1);
+    }
 
     private void OnNotTagged(object sender, RoutedEventArgs e)
     {

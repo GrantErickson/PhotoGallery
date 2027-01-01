@@ -33,7 +33,8 @@ public sealed partial class RemoteServer
 
         app.MapGet("/api/suggest", ctx => WriteJsonAsync(ctx, _library.Suggest(ctx.Request.Query["q"].ToString().Trim())
             .Select(s => new { text = s.Text, kind = s.Kind })));
-        app.MapGet("/api/people", ctx => WriteJsonAsync(ctx, _library.GetPeople(ctx.Request.Query["hidden"] == "1")
+        // People set aside for later (no name, until they're in a newer photo) aren't listed: the photo computer's People has them.
+        app.MapGet("/api/people", ctx => WriteJsonAsync(ctx, _library.GetPeople(ctx.Request.Query["hidden"] == "1").Where(p => !p.Later)
             .Select(p => new { id = p.Id, name = p.Name, count = p.Count, hidden = p.Hidden, notTagged = p.NotTagged })));
         app.MapGet("/api/people/review", ctx => WriteJsonAsync(ctx, _library.GetPeopleToReview().Select(p => new { id = p.Id, count = p.Count })));
         app.MapGet("/api/people/{id:long}/samples", ctx =>

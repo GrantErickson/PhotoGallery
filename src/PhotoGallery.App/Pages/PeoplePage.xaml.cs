@@ -138,7 +138,8 @@ public sealed partial class PeoplePage : Page
     {
         1 => row.NotTagged && !row.Hidden,
         2 => row.Hidden,
-        _ => !row.NotTagged && !row.Hidden,
+        3 => row.Later && !row.Hidden,
+        _ => !row.NotTagged && !row.Hidden && !row.Later,
     };
 
     private void ApplyFilter(bool keepScroll = false)
@@ -150,13 +151,14 @@ public sealed partial class PeoplePage : Page
         // Unchanged (names updated in place): keep the list, and with it the scroll position.
         if (!keepScroll || People.ItemsSource is not List<PersonTile> shown || !shown.SequenceEqual(visible)) People.ItemsSource = visible;
         EmptyText.Visibility = _all.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        var toReview = _all.Count(p => p.Row.Name is null && !p.Row.Hidden && !p.Row.NotTagged);
+        var toReview = _all.Count(p => p.Row.Name is null && !p.Row.Hidden && !p.Row.NotTagged && !p.Row.Later);
         WhoText.Text = toReview > 0 ? $"Who's this? ({toReview:N0})" : "Who's this?";
         SubtitleText.Text = _all.Count == 0 ? ""
             : ShowBox.SelectedIndex switch
             {
                 1 => $"{visible.Count:N0} people you know but didn't want tagged. Right-click to name them after all, or to look at them again in Who's this?",
                 2 => $"{visible.Count:N0} people you don't know. Right-click to show them again.",
+                3 => $"{(visible.Count == 1 ? "1 person" : $"{visible.Count:N0} people")} set aside for later, with no name. Each comes back to Who's this? once they're in a photo taken after you set them aside. Right-click to look at one again now.",
                 _ => $"{visible.Count:N0} people recognised by OneDrive, with the names given there or here. Right-click to name, join or set aside; names and joins go to OneDrive too.",
             };
     }
@@ -208,6 +210,17 @@ public sealed partial class PeoplePage : Page
         menu.Items.Add(new MenuFlyoutSeparator());
         if (tile.Row.Name is null && !tile.Row.Hidden)
         {
+            var later = new MenuFlyoutItem
+            {
+                Text = tile.Row.Later ? "Look at again in Who's this?" : "Later, if we see them again",
+                Icon = new FontIcon { Glyph = tile.Row.Later ? "\uE8FA" : "\uE823" },
+            };
+            later.Click += async (_, _) =>
+            {
+                App.Services.People.SetLater(tile.Row.Id, !tile.Row.Later);
+                await LoadAsync();
+            };
+            menu.Items.Add(later);
             var notTagged = new MenuFlyoutItem
             {
                 Text = tile.Row.NotTagged ? "Look at again in Who's this?" : "Known, but don't tag",

@@ -479,6 +479,85 @@ public sealed class OneDrivePeopleTests : IDisposable
         Assert.Single(_people.GetChanges());
     }
 
+    private int _photoNumber;
+
+    /// <summary>A photo taken then.</summary>
+    private long PhotoTaken(DateTime taken)
+    {
+        var id = AddPhoto($@"D:\OneDrive\Pictures\taken\{++_photoNumber}.jpg");
+        using var db = _database.Open();
+        db.Execute("UPDATE Media SET DateTaken = @taken WHERE Id = @id", new { id, taken = PeopleRepository.LocalSeconds(taken) });
+        return id;
+    }
+
+    /// <summary>An unnamed person OneDrive found in photos taken then.</summary>
+    private long PersonIn(params DateTime[] taken)
+    {
+        long id;
+        using (var db = _database.Open())
+            id = db.ExecuteScalar<long>("INSERT INTO People (OneDrivePersonId) VALUES (@guid) RETURNING Id", new { guid = Guid.NewGuid().ToString() });
+        foreach (var date in taken) SeenIn(id, date);
+        return id;
+    }
+
+    private void SeenIn(long personId, DateTime taken)
+    {
+        var photo = PhotoTaken(taken);
+        using var db = _database.Open();
+        db.Execute("INSERT INTO MediaFaces (MediaId, PersonId) VALUES (@photo, @personId)", new { photo, personId });
+    }
+
+    [Fact]
+    public void Someone_set_aside_for_later_is_left_out_until_theyre_in_a_newer_photo()
+    {
+        var friend = PersonIn(new DateTime(2026, 6, 1, 15, 0, 0), new DateTime(2026, 6, 1, 18, 0, 0));
+        var other = PersonIn(new DateTime(2026, 5, 1));
+        var today = new DateTime(2026, 6, 10, 9, 0, 0);
+
+        _people.SetLater(friend, true, today);
+        Assert.Equal([other], _people.GetToReview().Select(p => p.Id));
+        Assert.True(_people.Get(friend)!.Later);
+        Assert.True(_people.GetPeople().Single(p => p.Id == friend).Later);
+        Assert.Empty(_people.GetChanges()); // nothing about it goes to OneDrive, and no name is kept
+
+        SeenIn(friend, new DateTime(2026, 6, 5)); // an older photo turning up isn't meeting them again
+        Assert.True(_people.Get(friend)!.Later);
+        SeenIn(friend, new DateTime(2026, 7, 4)); // met again
+        var back = _people.GetToReview().Single(p => p.Id == friend);
+        Assert.Equal((false, PeopleRepository.LocalSeconds(today)), (back.Later, back.LaterSince));
+        Assert.False(_people.Get(friend)!.Later);
+
+        _people.SetLater(friend, true, new DateTime(2026, 7, 10)); // not now, again
+        Assert.Equal([other], _people.GetToReview().Select(p => p.Id));
+        _people.Rename(friend, "Sam"); // named after all
+        Assert.Equal((false, null), (_people.Get(friend)!.Later, _people.Get(friend)!.LaterSince));
+
+        // Set aside one way at a time, and back to be looked at when asked.
+        _people.SetLater(other, true, today);
+        _people.SetHidden(other, true);
+        Assert.Equal((true, false), (_people.Get(other)!.Hidden, _people.Get(other)!.Later));
+        _people.SetLater(other, true, today);
+        Assert.Equal((false, true), (_people.Get(other)!.Hidden, _people.Get(other)!.Later));
+        _people.SetNotTagged(other, true);
+        Assert.Equal((true, false), (_people.Get(other)!.NotTagged, _people.Get(other)!.Later));
+        _people.SetLater(other, true, today);
+        _people.SetLater(other, false);
+        Assert.Equal([other], _people.GetToReview().Select(p => p.Id));
+    }
+
+    [Fact]
+    public void Reviewing_can_go_by_the_photos_taken_recently()
+    {
+        DateTime[] In(int year, int count) => Enumerable.Range(1, count).Select(day => new DateTime(year, 11, day)).ToArray();
+        var longAgo = PersonIn(In(2015, 5));                    // the most photos, none recent
+        var friend = PersonIn([.. In(2015, 2), .. In(2026, 2)]);
+        var kid = PersonIn(In(2026, 3));                        // the most recent ones
+
+        Assert.Equal([longAgo, friend, kid], _people.GetToReview().Select(p => p.Id));
+        var recent = _people.GetToReview(PeopleRepository.LocalSeconds(new DateTime(2026, 1, 1)));
+        Assert.Equal([(kid, 3L, 3L), (friend, 2L, 4L), (longAgo, 0L, 5L)], recent.Select(p => (p.Id, p.Recent, p.Count)));
+    }
+
     [Fact]
     public void Face_samples_are_the_larger_faces_spread_over_the_years()
     {
