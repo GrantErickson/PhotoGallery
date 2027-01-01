@@ -97,6 +97,15 @@ public sealed record InstalledCopy(string Build, string Launcher)
         return launcher is null ? null : new InstalledCopy(mine.Build, launcher);
     }
 
+    /// <summary>
+    /// The launcher to start in this copy's place: for the everyday copy started by itself (a taskbar pin made from its
+    /// open window starts PhotoGallery.exe, not the launcher) when a newer release is in the launcher's folder, which
+    /// it would otherwise never take. Null when the launcher started it (which has seen to updates), or there's none.
+    /// </summary>
+    public static string? HandOver(string appFolder, Func<string, string?> environment) =>
+        environment(LauncherVariable) is { Length: > 0 } ? null
+        : Find(appFolder, environment) is { } copy && copy.Newer() is not null ? copy.Launcher : null;
+
     /// <summary>A release other than this one, in the launcher's folder: null if there's none, or the list isn't whole.</summary>
     public AppRelease? Newer() => AppRelease.Read(Path.Combine(Folder, AppRelease.ListName)) is { } release && release.Build != Build ? release : null;
 }

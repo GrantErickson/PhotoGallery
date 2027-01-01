@@ -19,6 +19,7 @@ public partial class App : Application
 
     public App()
     {
+        if (HandedOverForUpdate()) Environment.Exit(0);
         // Not the dev copy, nor one with its own data folder: they stay apart from the installed one.
         if (!IsDevBuild && PhotoGallery.Core.AppPaths.DataOverride is null) SetCurrentProcessExplicitAppUserModelID(TaskbarId);
         InitializeComponent();
@@ -152,6 +153,25 @@ public partial class App : Application
     }
 
     /// <summary>The launcher, told to wait for this copy to end: its files can't be replaced while it runs.</summary>
+    /// <summary>
+    /// Started by itself with a newer Photo Gallery waiting (see <see cref="PhotoGallery.Core.InstalledCopy.HandOver"/>):
+    /// starts the launcher, which takes it once this copy has ended and starts that.
+    /// </summary>
+    private static bool HandedOverForUpdate()
+    {
+        try
+        {
+            if (PhotoGallery.Core.InstalledCopy.HandOver(AppContext.BaseDirectory, Environment.GetEnvironmentVariable) is not { } launcher) return false;
+            var arguments = $"--after {Environment.ProcessId} {PhotoGallery.Core.AppPaths.RestartArguments}".TrimEnd();
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(launcher, arguments) { UseShellExecute = true })?.Dispose();
+            return true;
+        }
+        catch (Exception) // whatever it is, this copy starts as it is
+        {
+            return false;
+        }
+    }
+
     private static void Quietly(string what, Action step)
     {
         try { step(); }

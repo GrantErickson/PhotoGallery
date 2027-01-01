@@ -88,6 +88,8 @@ public sealed class AppReleaseTests : IDisposable
 
         WriteRelease(Installed, "2026-12-31 14:05 (2222222)", Path.Combine(Installed, "app"), ("PhotoGallery.exe", "new"));
         Assert.Equal("2026-12-31 14:05 (2222222)", copy.Newer()?.Build);
+        // The launcher started this copy, so it has seen to the update: nothing to hand over to (or they'd go round).
+        Assert.Null(InstalledCopy.HandOver(Local, Environment()));
 
         // A copy somewhere else (the dev build, or a copy of the app's folder), even with a list beside it.
         var elsewhere = Path.Combine(_root, "elsewhere");
