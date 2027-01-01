@@ -47,6 +47,13 @@ public sealed class MediaRepository(GalleryDatabase database)
         return map;
     }
 
+    /// <summary>A photo's size in pixels as the library read it; 0 × 0 when it isn't known (or there's no such photo).</summary>
+    public (int Width, int Height) GetSize(long id)
+    {
+        using var db = database.Open();
+        return db.QueryFirstOrDefault<(int, int)>("SELECT COALESCE(Width, 0), COALESCE(Height, 0) FROM Media WHERE Id = @id", new { id });
+    }
+
     public string? GetSyncValue(string key)
     {
         using var db = database.Open();

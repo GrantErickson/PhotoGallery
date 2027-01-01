@@ -118,7 +118,57 @@ public sealed class OneDrivePeopleTests : IDisposable
             .Replace("\"image\":{\"width\":4000,\"height\":3000},", ""));
         var noSize = OneDrivePeopleClient.ParsePhoto(sizeless.RootElement)!;
         Assert.Empty(noSize.Faces);
-        Assert.Equal(["no photo size"], noSize.LeftOut);
+        Assert.Empty(noSize.LeftOut);
+        Assert.Single(noSize.Unplaced); // kept, for the library's own size to place
+
+        // The library's size places it: fractions of the long side, whichever way round the sides are given.
+        Assert.Equal(new FaceBox(0.0025, 0.0025, 0.0125, 0.0125), Assert.Single(noSize.PlacedIn(3000, 4000).Faces).Box);
+        Assert.Equal(noSize.PlacedIn(3000, 4000).Faces, noSize.PlacedIn(4000, 3000).Faces);
+        Assert.Empty(noSize.PlacedIn(4000, 3000).LeftOut);
+        // A box that doesn't fit a picture that size was measured in another one: left out, as when the size isn't known.
+        foreach (var (width, height) in new[] { (40, 30), (4000, 55), (0, 0) })
+        {
+            var not = noSize.PlacedIn(width, height);
+            Assert.Empty(not.Faces);
+            Assert.Equal(["no photo size"], not.LeftOut);
+        }
+    }
+
+    [Fact]
+    public async Task Faces_OneDrive_lists_without_the_photos_size_are_placed_by_the_librarys()
+    {
+        var known = AddPhoto(@"D:\OneDrive\Pictures\2024\known.heic");
+        var small = AddPhoto(@"D:\OneDrive\Pictures\2024\small.heic");
+        AddPhoto(@"D:\OneDrive\Pictures\2024\unread.heic"); // the library hasn't read its size
+        using (var db = _database.Open())
+        {
+            db.Execute("UPDATE Media SET Width = 3024, Height = 4032 WHERE Id = @known", new { known });
+            db.Execute("UPDATE Media SET Width = 320, Height = 240 WHERE Id = @small", new { small });
+        }
+        string Sizeless(string name) =>
+            Photo("D!" + name, "Pictures/2024", name + ".heic", "e", Face("f-" + name, "emily", 1008, 2016, 504, 504))
+                .Replace("\"image\":{\"width\":4000,\"height\":3000},", "");
+        var server = new Server(url => url switch
+        {
+            _ when url.EndsWith("/drive?select=id") => """{"id":"D"}""",
+            _ when url.Contains("recognizedEntities") => Page(null, Person("emily", "Emily", 3)),
+            _ when url.Contains("items/root/items") => Page(null, Sizeless("known"), Sizeless("small"), Sizeless("unread")),
+            _ => null,
+        });
+
+        var sync = Sync(server);
+        var result = await sync.RunAsync(fullScan: true, ct: TestContext.Current.CancellationToken);
+
+        Assert.Equal(1, result.Faces);
+        using var read = _database.Open();
+        var face = read.QuerySingle<(long MediaId, double X, double Y, double W, double H)>("SELECT MediaId, BoxX, BoxY, BoxW, BoxH FROM MediaFaces");
+        Assert.Equal((known, 0.25, 0.5, 0.125, 0.125), face);
+        // The two that couldn't be placed are still said to be left out.
+        var leftOut = File.ReadAllLines(sync.LeftOutFile);
+        Assert.Equal(2, leftOut.Length);
+        Assert.All(leftOut, line => Assert.EndsWith("1 no photo size", line));
+        Assert.Contains(leftOut, line => line.Contains("small.heic"));
+        Assert.Contains(leftOut, line => line.Contains("unread.heic"));
     }
 
     [Fact]

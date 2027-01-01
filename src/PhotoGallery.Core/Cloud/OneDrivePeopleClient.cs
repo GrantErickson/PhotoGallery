@@ -28,11 +28,42 @@ public readonly record struct FaceBox(double X, double Y, double Width, double H
 /// <summary>One detected face: OneDrive's id for the face, the person it belongs to and where it is.</summary>
 public sealed record OneDriveFace(string FaceId, string PersonId, FaceBox Box);
 
+/// <summary>A face OneDrive listed on a photo it gave no size for: its box is still in pixels, of a frame whose size isn't known.</summary>
+public sealed record OneDriveUnplacedFace(string FaceId, string PersonId, double Left, double Top, double Width, double Height);
+
 /// <summary>A photo in OneDrive with the faces detected in it, and whether OneDrive has its Live Photo video.</summary>
 public sealed record OneDrivePhoto(string ItemId, string Name, string? FolderPath, string? ETag, IReadOnlyList<OneDriveFace> Faces, bool IsLive = false)
 {
     /// <summary>Why each face OneDrive listed that isn't in <see cref="Faces"/> was left out ("no person", "no box", "no photo size").</summary>
     public IReadOnlyList<string> LeftOut { get; init; } = [];
+
+    /// <summary>Faces on a photo OneDrive gave no size for; <see cref="PlacedIn"/> places them by the photo's size in the library.</summary>
+    public IReadOnlyList<OneDriveUnplacedFace> Unplaced { get; init; } = [];
+
+    /// <summary>
+    /// This photo with its <see cref="Unplaced"/> faces placed as if OneDrive had measured them in the photo at the
+    /// size the library knows (which is the usual case: OneDrive's size is mostly the file's own). Only the two sides'
+    /// lengths matter, not which is the width. If any of the boxes doesn't fit in a picture that size, OneDrive measured
+    /// a different one, so none of them are placed and all are left out ("no photo size"), as they are when the
+    /// library doesn't know the size either.
+    /// </summary>
+    public OneDrivePhoto PlacedIn(int width, int height)
+    {
+        if (Unplaced.Count == 0) return this;
+        const double Slack = 1.02; // an iPhone HEIC's display crop differs by a few pixels
+        double longSide = Math.Max(width, height), shortSide = Math.Min(width, height);
+        var fits = shortSide > 0 && Unplaced.All(f =>
+            Math.Max(f.Left + f.Width, f.Top + f.Height) <= longSide * Slack &&
+            Math.Min(f.Left + f.Width, f.Top + f.Height) <= shortSide * Slack);
+        if (!fits) return this with { LeftOut = [.. LeftOut, .. Unplaced.Select(_ => "no photo size")], Unplaced = [] };
+        return this with
+        {
+            Unplaced = [],
+            Faces = [.. Faces, .. Unplaced.Select(f => new OneDriveFace(f.FaceId, f.PersonId, new FaceBox(
+                Math.Clamp(f.Left / longSide, 0, 1), Math.Clamp(f.Top / longSide, 0, 1),
+                Math.Clamp(f.Width / longSide, 0, 1), Math.Clamp(f.Height / longSide, 0, 1))))],
+        };
+    }
 }
 
 public sealed record OneDrivePhotoPage(IReadOnlyList<OneDrivePhoto> Photos, string? NextLink);
@@ -178,6 +209,7 @@ public sealed class OneDrivePeopleClient(IOneDriveWebToken token, HttpMessageHan
 
         var faces = new List<OneDriveFace>();
         var leftOut = new List<string>();
+        var unplaced = new List<OneDriveUnplacedFace>();
         if (e.TryGetProperty("detectedEntities", out var detected) && detected.ValueKind == JsonValueKind.Array)
         {
             double? size = e.TryGetProperty("image", out var image) && Num(image, "width") is double width and > 0 && Num(image, "height") is double height and > 0
@@ -201,7 +233,8 @@ public sealed class OneDrivePeopleClient(IOneDriveWebToken token, HttpMessageHan
                 }
                 if (size is not { } longSide)
                 {
-                    leftOut.Add("no photo size");
+                    // Placed later, by the photo's size in the library (see OneDrivePhoto.PlacedIn).
+                    unplaced.Add(new OneDriveUnplacedFace(faceId, personId, left.Value, top.Value, w.Value, h.Value));
                     continue;
                 }
                 // Pixels of an upright frame whose long side is image's long side (see FaceBox).
@@ -213,7 +246,7 @@ public sealed class OneDrivePeopleClient(IOneDriveWebToken token, HttpMessageHan
         }
         // A Live Photo has an (empty) "livePhoto" object in its photo facet.
         var live = e.TryGetProperty("photo", out var photo) && photo.ValueKind == JsonValueKind.Object && photo.TryGetProperty("livePhoto", out _);
-        return new OneDrivePhoto(id, name, folder, Str(e, "@odata.etag"), faces, live) { LeftOut = leftOut };
+        return new OneDrivePhoto(id, name, folder, Str(e, "@odata.etag"), faces, live) { LeftOut = leftOut, Unplaced = unplaced };
     }
 
     private static string? Str(JsonElement e, string name) =>

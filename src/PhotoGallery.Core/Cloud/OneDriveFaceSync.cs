@@ -43,20 +43,28 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
         var index = media.GetIndexState();
         var etags = LoadETags();
         var persons = LoadPersonMap();
-        int read = 0, matched = 0, updated = 0, faces = 0, quietPages = 0;
+        int read = 0, matched = 0, updated = 0, faces = 0, quietPages = 0, placedHere = 0;
         var leftOut = new List<(string Path, IReadOnlyList<string> Why)>(); // faces OneDrive listed that can't be shown
         string? next = null;
         do
         {
             var page = await client.GetPhotosAsync(driveId, next, ct: ct);
             var changed = new List<(long MediaId, OneDrivePhoto Photo)>();
-            foreach (var photo in page.Photos)
+            foreach (var listed in page.Photos)
             {
+                var photo = listed;
                 read++;
                 if (photo.FolderPath is null) continue;
                 var local = Path.Combine(root, photo.FolderPath.Replace('/', Path.DirectorySeparatorChar), photo.Name);
                 if (!index.TryGetValue(local, out var file)) continue;
                 matched++;
+                if (photo.Unplaced.Count > 0)
+                {
+                    // OneDrive gave the faces but not the photo's size: the library's own size places them.
+                    var (width, height) = media.GetSize(file.Id);
+                    photo = photo.PlacedIn(width, height);
+                    placedHere += photo.Faces.Count - listed.Faces.Count;
+                }
                 if (photo.LeftOut.Count > 0) leftOut.Add((local, photo.LeftOut));
                 if (!fullScan && read > NewestRetaken && etags.TryGetValue(file.Id, out var etag) && etag == photo.ETag) continue;
                 changed.Add((file.Id, photo));
@@ -70,6 +78,7 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
             if (!fullScan && read >= NewestRetaken && quietPages > 0) break;
         } while (next is not null);
         ReportLeftOut(leftOut);
+        if (placedHere > 0) Log.Info($"OneDrive face sync: {placedHere:N0} faces OneDrive listed without the photo's size were placed by the size in the library");
 
         if (fullScan) DropUnverifiedFaces();
         var remapped = await ResolveUnlistedAsync(driveId, byId, persons, ct);
