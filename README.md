@@ -173,12 +173,14 @@ works out live in its own database.
   named to join them. Names and joins go back to OneDrive too, the way OneDrive's own People page sends them: right
   away, or when OneDrive is connected again (Settings shows anything waiting or refused). Or set someone aside, which
   isn't sent to OneDrive:
-  - **Later, if we see them again**: out of Who's this? and People, with no name kept. They come back to Who's this?
-    once they're in a photo taken after the day you set them aside;
-  - **Known, but don't tag**: out of the way until you name them after all;
+  - **Set aside**: out of Who's this? and People, with no name kept. They come back to Who's this? once they're in a
+    photo taken after the day you set them aside;
   - **Not someone I know**: left out of People.
 
-  People › Show has all three, to change your mind. Right-click anyone on People to name, join or set them aside.
+  People › Show has both, to change your mind, and **Not named yet**: everyone still without a name, to scan at a
+  glance. People can go in the same order as Who's this? (most photos of all time, of the last year or of the last
+  3 months), with each person's recent count under their picture. Right-click anyone on People to name, join or set
+  them aside.
 - **Place names**:
   - **your places**: a centre and a radius you draw on the map, e.g. "Home" or "Grandma's";
   - OneDrive's place names, and the nearest town from GeoNames' offline list;

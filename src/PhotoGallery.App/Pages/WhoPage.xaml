@@ -70,16 +70,10 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Click="OnLater" AutomationProperties.Name="Later, if we see them again" ToolTipService.ToolTip="Sets them aside with no name. They come back here once they're in a photo taken after today; People › Set aside for later has them meanwhile. Not sent to OneDrive.">
+                <Button Click="OnLater" AutomationProperties.Name="Set aside" ToolTipService.ToolTip="Takes them off this list, with no name kept. They come back here once they're in a photo taken after today; People › Show › Set aside has them meanwhile. Not sent to OneDrive.">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon Glyph="&#xE823;" FontSize="14" />
-                        <TextBlock Text="Later, if we see them again" />
-                    </StackPanel>
-                </Button>
-                <Button Click="OnNotTagged" AutomationProperties.Name="Known, but don't tag" ToolTipService.ToolTip="You know them, but they don't need tagging. Not sent to OneDrive; People › Known, not tagged has them if you change your mind.">
-                    <StackPanel Orientation="Horizontal" Spacing="6">
-                        <FontIcon Glyph="&#xE8F8;" FontSize="14" />
-                        <TextBlock Text="Known, but don't tag" />
+                        <TextBlock Text="Set aside" />
                     </StackPanel>
                 </Button>
                 <Button Click="OnStranger" AutomationProperties.Name="Not someone I know" ToolTipService.ToolTip="Leaves them out of People. Not sent to OneDrive; People › Not someone I know has them.">

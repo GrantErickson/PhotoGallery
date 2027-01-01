@@ -556,6 +556,12 @@ public sealed class OneDrivePeopleTests : IDisposable
         Assert.Equal([longAgo, friend, kid], _people.GetToReview().Select(p => p.Id));
         var recent = _people.GetToReview(PeopleRepository.LocalSeconds(new DateTime(2026, 1, 1)));
         Assert.Equal([(kid, 3L, 3L), (friend, 2L, 4L), (longAgo, 0L, 5L)], recent.Select(p => (p.Id, p.Recent, p.Count)));
+
+        // People goes the same way, the named still first.
+        _people.Rename(longAgo, "Grandpa");
+        Assert.Equal([longAgo, friend, kid], _people.GetPeople().Select(p => p.Id));
+        var people = _people.GetPeople(recentSince: PeopleRepository.LocalSeconds(new DateTime(2026, 1, 1)));
+        Assert.Equal([(longAgo, 0L, 5L), (kid, 3L, 3L), (friend, 2L, 4L)], people.Select(p => (p.Id, p.Recent, p.Count)));
     }
 
     [Fact]

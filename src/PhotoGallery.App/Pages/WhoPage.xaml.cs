@@ -157,7 +157,7 @@ public sealed partial class WhoPage : Page
                 about.Add(_queue[index].Recent is > 0 and var recent ? $"{recent:N0} in the last {period}" : $"none in the last {period}");
             }
             if (person is { Later: false, LaterSince: { } aside })
-                about.Add($"set aside for later in {DateTime.UnixEpoch.AddSeconds(aside).ToString("MMM yyyy", CultureInfo.CurrentCulture)}, and in photos since");
+                about.Add($"set aside in {DateTime.UnixEpoch.AddSeconds(aside).ToString("MMM yyyy", CultureInfo.CurrentCulture)}, and in photos since");
             AboutText.Text = string.Join(" · ", about);
             var tiles = samples.Select(s => new FaceSampleTile(s)).ToList();
             Faces.ItemsSource = tiles;
@@ -277,16 +277,7 @@ public sealed partial class WhoPage : Page
     {
         if (_current is not { } person) return;
         S.People.SetLater(person.Id, true); // no name; back here once they're in a photo taken after now
-        Decide(person, "Set aside for later");
-        Go(1);
-    }
-
-    private void OnNotTagged(object sender, RoutedEventArgs e)
-    {
-        if (_current is not { } person) return;
-        S.People.SetNotTagged(person.Id, true);
-        S.People.SetHidden(person.Id, false);
-        Decide(person, "Known, not tagged");
+        Decide(person, "Set aside");
         Go(1);
     }
 

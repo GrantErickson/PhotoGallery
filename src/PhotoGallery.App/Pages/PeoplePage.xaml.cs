@@ -44,7 +44,9 @@ public sealed class PersonTile(PersonRow row) : Observable
     public PersonRow Row { get; private set; } = row;
     public string Name => Row.DisplayName;
     public double NameOpacity => Row.Name is null ? 0.6 : 1;
-    public string CountText => Row.Count == 1 ? "1 photo" : $"{Row.Count:N0} photos";
+    /// <summary>With people ordered by their recent photos: what those are called, "in the last year".</summary>
+    public string? RecentWords { get; init; }
+    public string CountText => PeopleNames.Photos(Row.Count) + (RecentWords is not null && Row.Recent > 0 ? $"\n{Row.Recent:N0} {RecentWords}" : "");
     /// <summary>The same, under a name that doesn't clash with the gallery's own CountText element (x:Bind in its people filter).</summary>
     public string PhotoCountText => CountText;
 
@@ -66,6 +68,7 @@ public sealed class PersonTile(PersonRow row) : Observable
         Row = row;
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(NameOpacity));
+        OnPropertyChanged(nameof(CountText));
     }
 
     public async Task EnsureCoverAsync()
@@ -89,17 +92,20 @@ public sealed class PersonTile(PersonRow row) : Observable
 
 /// <summary>
 /// People recognised by OneDrive; click for their photos, right-click to name, join to someone or set aside. Names and
-/// joins go to OneDrive too; setting aside ("known, but don't tag", "not someone I know") stays on this PC.
+/// joins go to OneDrive too; setting aside ("set aside", "not someone I know") isn't sent there.
 /// </summary>
 public sealed partial class PeoplePage : Page
 {
     private List<PersonTile> _all = [];
 
-    private bool _stale;
+    private bool _stale, _settingOrder;
 
     public PeoplePage()
     {
         InitializeComponent();
+        _settingOrder = true;
+        OrderBox.SelectedIndex = Math.Clamp(App.Services.Settings.ReviewOrder, 0, 2);
+        _settingOrder = false;
         NavigationCacheMode = NavigationCacheMode.Required; // keep the scroll position when coming back from a person
         // New people, names or face boxes from OneDrive: rebuild the tiles (and their avatars) now or when next shown.
         App.Services.CloudSync.Completed += () => DispatcherQueue?.TryEnqueue(() =>
@@ -119,7 +125,16 @@ public sealed partial class PeoplePage : Page
         }
         // Coming back: refresh names in place (one may have been named on their page, or set aside while reviewing)
         // without losing the scroll position.
-        var rows = await Task.Run(() => App.Services.People.GetPeople(includeHidden: true));
+        if (OrderBox.SelectedIndex != Math.Clamp(App.Services.Settings.ReviewOrder, 0, 2))
+        {
+            _settingOrder = true; // changed in Who's this?
+            OrderBox.SelectedIndex = Math.Clamp(App.Services.Settings.ReviewOrder, 0, 2);
+            _settingOrder = false;
+            await LoadAsync();
+            return;
+        }
+        var since = RecentSince();
+        var rows = await Task.Run(() => App.Services.People.GetPeople(includeHidden: true, since));
         var byId = rows.ToDictionary(r => r.Id);
         _all.RemoveAll(t => !byId.ContainsKey(t.Row.Id)); // joined to someone
         foreach (var tile in _all) tile.Update(byId[tile.Row.Id]);
@@ -128,24 +143,42 @@ public sealed partial class PeoplePage : Page
 
     private async Task LoadAsync()
     {
-        var rows = await Task.Run(() => App.Services.People.GetPeople(includeHidden: true));
-        _all = rows.Select(r => new PersonTile(r)).ToList();
+        var since = RecentSince();
+        var words = OrderBox.SelectedIndex switch { 1 => "in the last year", 2 => "in the last 3 months", _ => null };
+        var rows = await Task.Run(() => App.Services.People.GetPeople(includeHidden: true, since));
+        _all = rows.Select(r => new PersonTile(r) { RecentWords = words }).ToList();
         ApplyFilter();
+    }
+
+    /// <summary>With people ordered by their recent photos: the date those are counted from (as photos' dates are kept).</summary>
+    private long? RecentSince() => OrderBox.SelectedIndex switch
+    {
+        1 => PeopleRepository.LocalSeconds(DateTime.Now.AddYears(-1)),
+        2 => PeopleRepository.LocalSeconds(DateTime.Now.AddMonths(-3)),
+        _ => null,
+    };
+
+    private async void OnOrderChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_settingOrder) return;
+        App.Services.Settings.ReviewOrder = OrderBox.SelectedIndex;
+        App.Services.SaveSettings();
+        await LoadAsync();
     }
 
     /// <summary>Which people the Show box asks for: named and unnamed, or those set aside.</summary>
     private bool Shown(PersonRow row) => ShowBox.SelectedIndex switch
     {
-        1 => row.NotTagged && !row.Hidden,
-        2 => row.Hidden,
-        3 => row.Later && !row.Hidden,
+        1 => row.Name is null && !row.NotTagged && !row.Hidden && !row.Later,
+        2 => (row.NotTagged || row.Later) && !row.Hidden,
+        3 => row.Hidden,
         _ => !row.NotTagged && !row.Hidden && !row.Later,
     };
 
     private void ApplyFilter(bool keepScroll = false)
     {
         var text = FilterBox.Text.Trim();
-        var includeFew = FewBox.IsChecked == true || ShowBox.SelectedIndex > 0;
+        var includeFew = FewBox.IsChecked == true || ShowBox.SelectedIndex > 1;
         var visible = _all.Where(p => Shown(p.Row) && (includeFew || p.Row.Count > 1 || p.Row.Name is not null) &&
                                       (text.Length == 0 || p.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase))).ToList();
         // Unchanged (names updated in place): keep the list, and with it the scroll position.
@@ -156,9 +189,9 @@ public sealed partial class PeoplePage : Page
         SubtitleText.Text = _all.Count == 0 ? ""
             : ShowBox.SelectedIndex switch
             {
-                1 => $"{visible.Count:N0} people you know but didn't want tagged. Right-click to name them after all, or to look at them again in Who's this?",
-                2 => $"{visible.Count:N0} people you don't know. Right-click to show them again.",
-                3 => $"{(visible.Count == 1 ? "1 person" : $"{visible.Count:N0} people")} set aside for later, with no name. Each comes back to Who's this? once they're in a photo taken after you set them aside. Right-click to look at one again now.",
+                1 => $"{(visible.Count == 1 ? "1 person" : $"{visible.Count:N0} people")} nobody has named yet. Right-click to name, join or set aside; Who's this? goes through them one at a time.",
+                2 => $"{(visible.Count == 1 ? "1 person" : $"{visible.Count:N0} people")} set aside, with no name. Someone set aside comes back to Who's this? once they're in a photo taken after that. Right-click to name one, or to look at one again now.",
+                3 => $"{visible.Count:N0} people you don't know. Right-click to show them again.",
                 _ => $"{visible.Count:N0} people recognised by OneDrive, with the names given there or here. Right-click to name, join or set aside; names and joins go to OneDrive too.",
             };
     }
@@ -210,28 +243,19 @@ public sealed partial class PeoplePage : Page
         menu.Items.Add(new MenuFlyoutSeparator());
         if (tile.Row.Name is null && !tile.Row.Hidden)
         {
+            var aside = tile.Row.Later || tile.Row.NotTagged;
             var later = new MenuFlyoutItem
             {
-                Text = tile.Row.Later ? "Look at again in Who's this?" : "Later, if we see them again",
-                Icon = new FontIcon { Glyph = tile.Row.Later ? "\uE8FA" : "\uE823" },
+                Text = aside ? "Look at again in Who's this?" : "Set aside",
+                Icon = new FontIcon { Glyph = aside ? "\uE8FA" : "\uE823" },
             };
             later.Click += async (_, _) =>
             {
-                App.Services.People.SetLater(tile.Row.Id, !tile.Row.Later);
+                App.Services.People.SetLater(tile.Row.Id, !aside); // no name; back in Who's this? once they're in a newer photo
+                if (aside) App.Services.People.SetNotTagged(tile.Row.Id, false);
                 await LoadAsync();
             };
             menu.Items.Add(later);
-            var notTagged = new MenuFlyoutItem
-            {
-                Text = tile.Row.NotTagged ? "Look at again in Who's this?" : "Known, but don't tag",
-                Icon = new FontIcon { Glyph = tile.Row.NotTagged ? "\uE8FA" : "\uE8F8" },
-            };
-            notTagged.Click += async (_, _) =>
-            {
-                App.Services.People.SetNotTagged(tile.Row.Id, !tile.Row.NotTagged);
-                await LoadAsync();
-            };
-            menu.Items.Add(notTagged);
         }
         var hide = new MenuFlyoutItem
         {

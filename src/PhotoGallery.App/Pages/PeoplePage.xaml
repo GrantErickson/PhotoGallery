@@ -18,9 +18,15 @@
             <ComboBox x:Name="ShowBox" SelectedIndex="0" VerticalAlignment="Center" SelectionChanged="OnShowChanged"
                       ToolTipService.ToolTip="Setting people aside isn't sent to OneDrive, which still has them">
                 <x:String>People</x:String>
-                <x:String>Known, not tagged</x:String>
+                <x:String>Not named yet</x:String>
+                <x:String>Set aside</x:String>
                 <x:String>Not someone I know</x:String>
-                <x:String>Set aside for later</x:String>
+            </ComboBox>
+            <ComboBox x:Name="OrderBox" VerticalAlignment="Center" SelectionChanged="OnOrderChanged"
+                      ToolTipService.ToolTip="Who comes first: the people in the most photos ever, or in the most taken lately. Who's this? goes in the same order.">
+                <x:String>Most photos first</x:String>
+                <x:String>Most photos in the last year first</x:String>
+                <x:String>Most photos in the last 3 months first</x:String>
             </ComboBox>
             <CheckBox x:Name="FewBox" Content="Include people in only one photo" VerticalAlignment="Center" Click="OnFilterClick" />
             <Button x:Name="WhoButton" Style="{StaticResource AccentButtonStyle}" VerticalAlignment="Center" Click="OnWho"
@@ -44,7 +50,7 @@
                         </Grid>
                         <TextBlock Text="{x:Bind Name, Mode=OneWay}" HorizontalAlignment="Center" TextTrimming="CharacterEllipsis"
                                    Style="{StaticResource BodyStrongTextBlockStyle}" Opacity="{x:Bind NameOpacity, Mode=OneWay}" />
-                        <TextBlock Text="{x:Bind CountText}" HorizontalAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}"
+                        <TextBlock Text="{x:Bind CountText, Mode=OneWay}" HorizontalAlignment="Center" TextAlignment="Center" Style="{StaticResource CaptionTextBlockStyle}"
                                    Foreground="{ThemeResource TextFillColorSecondaryBrush}" />
                     </StackPanel>
                 </DataTemplate>

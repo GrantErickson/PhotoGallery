@@ -10,7 +10,7 @@ public sealed class PersonRow
     public long Count { get; init; }
     /// <summary>"Not someone I know" (or hidden in OneDrive): left out of People and of reviewing.</summary>
     public bool Hidden { get; init; }
-    /// <summary>"Known, but don't tag": left out of reviewing until named after all. Not sent to OneDrive.</summary>
+    /// <summary>Set aside for good (once "Known, but don't tag"): left out of reviewing until named or looked at again. Not sent to OneDrive.</summary>
     public bool NotTagged { get; init; }
     /// <summary>
     /// Set aside for later, with no name, and not in a photo taken since: left out of reviewing until they are (someone
@@ -19,7 +19,7 @@ public sealed class PersonRow
     public bool Later { get; init; }
     /// <summary>When they were last set aside for later (as photos' dates are kept), also once they're back in reviewing.</summary>
     public long? LaterSince { get; init; }
-    /// <summary>In reviewing, ordered by recent photos (<see cref="PeopleRepository.GetToReview"/>): how many were taken since then.</summary>
+    /// <summary>Ordered by recent photos (<see cref="PeopleRepository.GetToReview"/>, <see cref="PeopleRepository.GetPeople"/>): how many were taken since then.</summary>
     public long Recent { get; init; }
     /// <summary>A photo to represent the person: the one OneDrive uses, else the one with the fewest other people in it.</summary>
     public long? CoverMediaId { get; init; }
@@ -88,22 +88,27 @@ public sealed class PeopleRepository(GalleryDatabase database)
     /// <summary>A time as photos' dates are kept: Unix seconds of the local time.</summary>
     public static long LocalSeconds(DateTime local) => (long)(DateTime.SpecifyKind(local, DateTimeKind.Unspecified) - DateTime.UnixEpoch).TotalSeconds;
 
-    public List<PersonRow> GetPeople(bool includeHidden = false)
+    /// <summary>
+    /// Everyone in a photo, the named first, then most photos first. With <paramref name="recentSince"/> (a date as photos
+    /// have them, see <see cref="LocalSeconds"/>): most photos taken since then first (<see cref="PersonRow.Recent"/>).
+    /// </summary>
+    public List<PersonRow> GetPeople(bool includeHidden = false, long? recentSince = null)
     {
         using var db = database.Open();
         return db.Query<PersonRow>(
             $"""
-            WITH counts AS (SELECT PersonId, count(*) AS Count FROM MediaFaces GROUP BY PersonId),
+            WITH counts AS (SELECT f.PersonId, count(*) AS Count, coalesce(sum(m.DateTaken >= @recentSince), 0) AS Recent
+                              FROM MediaFaces f LEFT JOIN Media m ON m.Id = f.MediaId GROUP BY f.PersonId),
                  crowd AS (SELECT MediaId, count(*) AS Faces FROM MediaFaces GROUP BY MediaId)
-            SELECT p.Id, p.Name, c.Count, p.Hidden, p.NotTagged, {WaitingLater} AS Later, p.Later AS LaterSince,
+            SELECT p.Id, p.Name, c.Count, c.Recent, p.Hidden, p.NotTagged, {WaitingLater} AS Later, p.Later AS LaterSince,
                    (SELECT f.MediaId FROM MediaFaces f JOIN crowd ON crowd.MediaId = f.MediaId JOIN Media m ON m.Id = f.MediaId
                      WHERE f.PersonId = p.Id AND m.IsHidden = 0
                      ORDER BY coalesce(m.OneDriveItemId = p.OneDriveCoverItemId, 0) DESC,
                               m.IsScreenshot, m.Kind = 2, crowd.Faces, m.Rating DESC, m.DateTaken DESC LIMIT 1) AS CoverMediaId
             FROM People p JOIN counts c ON c.PersonId = p.Id
             WHERE @includeHidden OR p.Hidden = 0
-            ORDER BY (p.Name IS NULL), c.Count DESC
-            """, new { includeHidden }).AsList();
+            ORDER BY (p.Name IS NULL), c.Recent DESC, c.Count DESC
+            """, new { includeHidden, recentSince }).AsList();
     }
 
     /// <summary>
