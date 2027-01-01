@@ -29,6 +29,14 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
     /// </summary>
     internal int NewestRetaken { get; init; } = 2000;
 
+    /// <summary>
+    /// Opens a photo that's on this computer and says how big it is as shown (upright, after any crop kept in the
+    /// file); null if it can't. For the faces OneDrive lists without the photo's size: the size the library read is
+    /// the camera's note of it, which an edited copy may still carry from before its crop. Without this (or for a
+    /// photo that's only in OneDrive) the library's size is used.
+    /// </summary>
+    public Func<string, CancellationToken, Task<(int Width, int Height)?>>? MeasureShown { get; init; }
+
     public async Task<FaceSyncResult> RunAsync(bool fullScan, IProgress<FaceSyncProgress>? progress = null, CancellationToken ct = default)
     {
         var clock = Stopwatch.StartNew();
@@ -62,6 +70,8 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
                 {
                     // OneDrive gave the faces but not the photo's size: the library's own size places them.
                     var (width, height) = media.GetSize(file.Id);
+                    if (MeasureShown is not null && !file.OnlineOnly && await MeasureShown(local, ct) is { Width: > 0, Height: > 0 } shown)
+                        (width, height) = shown;
                     photo = photo.PlacedIn(width, height);
                     placedHere += photo.Faces.Count - listed.Faces.Count;
                 }

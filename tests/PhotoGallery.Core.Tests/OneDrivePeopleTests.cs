@@ -169,6 +169,19 @@ public sealed class OneDrivePeopleTests : IDisposable
         Assert.All(leftOut, line => Assert.EndsWith("1 no photo size", line));
         Assert.Contains(leftOut, line => line.Contains("small.heic"));
         Assert.Contains(leftOut, line => line.Contains("unread.heic"));
+
+        // An edited copy still noted as the camera's 3024 × 4032 but cropped to 2016 × 2520: measured as it's shown,
+        // the same pixels are further across it. A photo that's only in OneDrive can't be opened, so isn't.
+        var measured = new List<string>();
+        read.Execute("UPDATE Media SET OnlineOnly = 1 WHERE Id = @small", new { small });
+        var opening = new OneDriveFaceSync(new OneDrivePeopleClient(new Token(), server) { PageDelay = TimeSpan.Zero }, _database, _media,
+            new AppSettings { OneDriveRoot = @"D:\OneDrive" })
+        {
+            MeasureShown = (path, _) => { measured.Add(Path.GetFileName(path)); return Task.FromResult<(int, int)?>(path.EndsWith("known.heic") ? (2016, 2520) : null); },
+        };
+        await opening.RunAsync(fullScan: true, ct: TestContext.Current.CancellationToken);
+        Assert.Equal(["known.heic", "unread.heic"], measured.Order());
+        Assert.Equal((0.4, 0.8, 0.2, 0.2), read.QuerySingle<(double, double, double, double)>("SELECT BoxX, BoxY, BoxW, BoxH FROM MediaFaces"));
     }
 
     [Fact]

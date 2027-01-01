@@ -88,7 +88,7 @@ public sealed class CloudSyncService(AppServices services)
                         var full = fullFaceScan || Stale(LastFullFaceScan, FullScanAge);
                         var verb = full ? "Reading people and faces from OneDrive" : "Checking OneDrive for new faces";
                         StatusChanged?.Invoke($"{verb}…");
-                        var sync = new OneDriveFaceSync(services.PeopleOnline, services.Database, services.Media, services.Settings);
+                        var sync = new OneDriveFaceSync(services.PeopleOnline, services.Database, services.Media, services.Settings) { MeasureShown = MeasureShownAsync };
                         var result = await sync.RunAsync(full, new Progress<FaceSyncProgress>(p =>
                             StatusChanged?.Invoke($"{verb}… {p.PhotosRead:N0} photos")));
                         Log.Info($"OneDrive face sync: {result}");
@@ -112,5 +112,21 @@ public sealed class CloudSyncService(AppServices services)
                 Interlocked.Exchange(ref _running, 0);
             }
         });
+    }
+    /// <summary>A photo's size as it's shown (upright, cropped as the file says), by opening it the way the viewer does; null if it can't be opened.</summary>
+    private static async Task<(int Width, int Height)?> MeasureShownAsync(string path, CancellationToken ct)
+    {
+        try
+        {
+            var file = await Windows.Storage.StorageFile.GetFileFromPathAsync(path).AsTask(ct);
+            using var stream = await file.OpenReadAsync().AsTask(ct);
+            var decoder = await Windows.Graphics.Imaging.BitmapDecoder.CreateAsync(stream).AsTask(ct);
+            return ((int)decoder.OrientedPixelWidth, (int)decoder.OrientedPixelHeight);
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            Log.Info($"OneDrive face sync: couldn't open {path} to measure it ({e.Message}); the library's size is used");
+            return null;
+        }
     }
 }
