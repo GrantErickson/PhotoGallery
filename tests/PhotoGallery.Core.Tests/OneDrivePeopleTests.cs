@@ -91,9 +91,9 @@ public sealed class OneDrivePeopleTests : IDisposable
         return item.Id;
     }
 
-    private OneDriveFaceSync Sync(Server server) =>
+    private OneDriveFaceSync Sync(Server server, int newestRetaken = 2000) =>
         new(new OneDrivePeopleClient(new Token(), server) { PageDelay = TimeSpan.Zero }, _database, _media,
-            new AppSettings { OneDriveRoot = @"D:\OneDrive" });
+            new AppSettings { OneDriveRoot = @"D:\OneDrive" }) { NewestRetaken = newestRetaken };
 
     [Fact]
     public void Photos_parse_into_long_side_fractions_and_a_relative_folder()
@@ -189,6 +189,74 @@ public sealed class OneDrivePeopleTests : IDisposable
             Assert.Equal(emily.Id, db.ExecuteScalar<long>("SELECT PersonId FROM PersonAliases WHERE OneDrivePersonId = 'oldemily'"));
     }
 
+    /// <summary>What's noted to go to the other computers sharing the library, by table, since the last look (which clears it).</summary>
+    private Dictionary<string, int> TakeLogged()
+    {
+        using var db = _database.Open();
+        var logged = db.Query<(string Tbl, int Count)>("SELECT Tbl, count(*) FROM _SyncLog GROUP BY Tbl").ToDictionary(r => r.Tbl, r => r.Count);
+        db.Execute("DELETE FROM _SyncLog");
+        return logged;
+    }
+
+    [Fact]
+    public async Task Scanning_again_writes_only_the_faces_OneDrive_changed()
+    {
+        var solo = AddPhoto(@"D:\OneDrive\Pictures\2026\solo.jpg");
+        var group = AddPhoto(@"D:\OneDrive\Pictures\2026\group.jpg");
+        new Sync.SyncReplica(_database, new Sync.LibraryFolder(Path.Combine(_dir, "shared"))).Enable("Main"); // changes are noted for other computers
+        var width = 800;
+        string? soloETag = "e1";
+        var server = new Server(url => url switch
+        {
+            _ when url.EndsWith("/drive?select=id") => """{"id":"D"}""",
+            _ when url.Contains("recognizedEntities") => Page(null, Person("emily", "Emily", 2), Person("kid", null)),
+            _ when url.Contains("items/root/items") => Page(null,
+                Photo("D!solo", "Pictures/2026", "solo.jpg", soloETag, Face("s0", "emily", 2000, 300, width, 1000)),
+                Photo("D!group", "Pictures/2026", "group.jpg", "e2", Face("g0", "kid", 0, 0, 100, 100), Face("g1", "emily", 400, 300, 200, 200))),
+            _ => null,
+        });
+        var ct = TestContext.Current.CancellationToken;
+        await Sync(server).RunAsync(fullScan: true, ct: ct);
+        Assert.Equal(3, TakeLogged()["MediaFaces"]);
+
+        var again = await Sync(server).RunAsync(fullScan: true, ct: ct);
+        Assert.Equal(["SyncState"], TakeLogged().Keys); // the same faces: nothing to send but when this ran
+        Assert.Equal((3, 0), (again.Faces, again.PhotosUpdated));
+
+        // OneDrive moves one face (and, as it may, keeps the ETag): a daily run takes it, as one change.
+        width = 900;
+        var daily = await Sync(server).RunAsync(fullScan: false, ct: ct);
+        var logged = TakeLogged();
+        logged.Remove("SyncState");
+        Assert.Equal(new Dictionary<string, int> { ["MediaFaces"] = 1 }, logged);
+        Assert.Equal(1, daily.PhotosUpdated);
+        Assert.Equal(new FaceBox(0.5, 0.075, 0.225, 0.25), _people.GetFacesIn(solo).Single().Box);
+        Assert.Equal(2, _people.GetFacesIn(group).Count);
+        Assert.Equal([solo, group], _media.Query(new MediaFilter { Text = "emily" }).Select(m => m.Id).Order());
+    }
+
+    [Fact]
+    public void Storing_OneDrives_tags_again_changes_only_the_ones_that_differ()
+    {
+        var a = AddPhoto(@"D:\OneDrive\Pictures\a.jpg");
+        var b = AddPhoto(@"D:\OneDrive\Pictures\b.jpg");
+        new Sync.SyncReplica(_database, new Sync.LibraryFolder(Path.Combine(_dir, "shared"))).Enable("Main");
+        var sync = new OneDriveMetadataSync(null!, _database, _media, new AppSettings());
+        Dictionary<long, List<CloudTag>> Tags(params (long Id, string[] Names)[] photos) =>
+            photos.ToDictionary(p => p.Id, p => p.Names.Select(n => new CloudTag(n, TagType.Keyword)).ToList());
+
+        sync.Store(Tags((a, ["beach", "dog"]), (b, ["beach"])), null);
+        Assert.Equal(new Dictionary<string, int> { ["MediaTags"] = 3, ["Tags"] = 2 }, TakeLogged());
+        sync.Store(Tags((a, ["beach", "dog"]), (b, ["beach"])), null);
+        Assert.Empty(TakeLogged()); // the same tags: nothing to send
+
+        sync.Store(Tags((a, ["beach"]), (b, ["beach", "snow"])), null);
+        Assert.Equal(new Dictionary<string, int> { ["MediaTags"] = 2, ["Tags"] = 2 }, TakeLogged()); // dog off a, snow on b; the tags themselves
+        Assert.Equal([b], _media.Query(new MediaFilter { Text = "snow" }).Select(m => m.Id));
+        Assert.Empty(_media.Query(new MediaFilter { Text = "dog" }));
+        Assert.Equal([a, b], _media.Query(new MediaFilter { Text = "beach" }).Select(m => m.Id).Order());
+    }
+
     [Fact]
     public async Task Cloud_Live_Photos_are_the_ones_OneDrive_says_once_it_has()
     {
@@ -241,7 +309,8 @@ public sealed class OneDrivePeopleTests : IDisposable
         Assert.Equal(2, _people.GetPeople().Count);
 
         merged = true;
-        var result = await Sync(server).RunAsync(fullScan: false, ct: TestContext.Current.CancellationToken);
+        // Photos older than the newest ones a daily run takes again: it doesn't look at them (their eTags didn't change).
+        var result = await Sync(server, newestRetaken: 0).RunAsync(fullScan: false, ct: TestContext.Current.CancellationToken);
 
         Assert.Equal(1, result.Remapped);
         var only = Assert.Single(_people.GetPeople());

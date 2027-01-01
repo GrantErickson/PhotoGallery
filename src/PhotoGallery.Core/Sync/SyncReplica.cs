@@ -231,7 +231,7 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
             while (true)
             {
                 using var db = database.Open();
-                using var tx = db.BeginTransaction(); // one snapshot for the batch
+                using var tx = db.BeginTransaction(deferred: true); // one snapshot for the batch, which only reads: writing goes on meanwhile
                 var entries = db.Query<LogEntry>("SELECT Seq, Tbl, Pk, Cols, Clock FROM _SyncLog WHERE Seq > @upTo ORDER BY Seq LIMIT @BatchSize",
                     new { upTo, BatchSize }, tx).AsList();
                 if (entries.Count == 0) break;

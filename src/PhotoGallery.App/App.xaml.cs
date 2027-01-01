@@ -60,13 +60,15 @@ public partial class App : Application
         _window = new MainWindow();
         _window.Closed += (_, _) =>
         {
-            Clipboard.KeepAfterExit();
-            _services.Transcription.Shutdown();
-            _services.Compression.Shutdown(); // the video being compressed is done again next time
-            _services.DateWriting.Shutdown(); // after the file being written: the rest wait for next time
-            Task.Run(_services.Remote.StopAsync).Wait(TimeSpan.FromSeconds(3)); // off the UI thread: its awaits would need it
-            _services.Similar.Dispose();
-            _services.Thumbnails.Dispose();
+            // Each step by itself: one that fails (a database another job is holding, say) mustn't stop the rest, or
+            // the start again that Restart now asked for.
+            Quietly("keeping what was copied", Clipboard.KeepAfterExit);
+            Quietly("stopping transcription", _services.Transcription.Shutdown);
+            Quietly("stopping video compression", _services.Compression.Shutdown); // the video being compressed is done again next time
+            Quietly("stopping writing dates", _services.DateWriting.Shutdown); // after the file being written: the rest wait for next time
+            Quietly("stopping remote access", () => Task.Run(_services.Remote.StopAsync).Wait(TimeSpan.FromSeconds(3))); // off the UI thread: its awaits would need it
+            Quietly("closing similar photos", _services.Similar.Dispose);
+            Quietly("closing thumbnails", _services.Thumbnails.Dispose);
             if (_restarting) StartAgain(_services.Updates.Launcher!);
         };
         _window.Activate();
@@ -150,6 +152,12 @@ public partial class App : Application
     }
 
     /// <summary>The launcher, told to wait for this copy to end: its files can't be replaced while it runs.</summary>
+    private static void Quietly(string what, Action step)
+    {
+        try { step(); }
+        catch (Exception e) { PhotoGallery.Core.Log.Error($"Closing: {what} failed", e); }
+    }
+
     private static void StartAgain(string launcher)
     {
         var arguments = $"--after {Environment.ProcessId} {PhotoGallery.Core.AppPaths.RestartArguments}".TrimEnd();

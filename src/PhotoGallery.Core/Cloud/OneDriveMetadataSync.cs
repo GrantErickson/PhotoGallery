@@ -1,3 +1,4 @@
+using System.Data;
 using System.Text.Json;
 using Dapper;
 using PhotoGallery.Core.Data;
@@ -84,14 +85,16 @@ public sealed class OneDriveMetadataSync(OneDriveClient client, GalleryDatabase 
                 yield return s;
     }
 
-    /// <summary>Replaces all OneDrive-sourced tags (and face links, if given) in one transaction; returns the number of people.</summary>
-    private int Store(Dictionary<long, List<CloudTag>> tagsByMedia, Dictionary<long, List<string>>? peopleByMedia)
+    /// <summary>
+    /// Makes the OneDrive-sourced tags (and face links, if given) what OneDrive has, in one transaction, changing only the
+    /// links that differ; returns the number of people. (Taking them all out and putting them back, as this once did,
+    /// held the database for many seconds, so other work waiting to write gave up, and sent every link to the other
+    /// computers as a change: 690,000 of them each time.)
+    /// </summary>
+    internal int Store(Dictionary<long, List<CloudTag>> tagsByMedia, Dictionary<long, List<string>>? peopleByMedia)
     {
         using var db = database.Open();
         using var tx = db.BeginTransaction();
-
-        db.Execute("DELETE FROM MediaTags WHERE TagId IN (SELECT Id FROM Tags WHERE Source = @OneDriveSource)", new { OneDriveSource }, tx);
-        if (peopleByMedia is not null) db.Execute("DELETE FROM MediaFaces", transaction: tx);
 
         var tagIds = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
         foreach (var tag in tagsByMedia.Values.SelectMany(t => t).DistinctBy(t => t.Name, StringComparer.OrdinalIgnoreCase))
@@ -100,14 +103,15 @@ public sealed class OneDriveMetadataSync(OneDriveClient client, GalleryDatabase 
                 INSERT INTO Tags (Id, Name, Source, TagType) VALUES (@id, @Name, @OneDriveSource, @Type)
                 ON CONFLICT(Name, Source) DO UPDATE SET TagType = excluded.TagType RETURNING Id
                 """, new { id = Sync.SyncIds.ForTag(db, tx, tag.Name, OneDriveSource), tag.Name, OneDriveSource, Type = (int)tag.Type }, tx);
-        foreach (var (mediaId, tags) in tagsByMedia)
-            foreach (var tag in tags)
-                db.Execute("INSERT OR IGNORE INTO MediaTags (MediaId, TagId) VALUES (@mediaId, @tagId)", new { mediaId, tagId = tagIds[tag.Name] }, tx);
+        var touched = new HashSet<long>(); // photos whose searchable tags and names change
+        Reconcile(db, tx, "MediaTags", "TagId",
+            db.Query<(long, long)>("SELECT MediaId, TagId FROM MediaTags WHERE TagId IN (SELECT Id FROM Tags WHERE Source = @OneDriveSource)", new { OneDriveSource }, tx),
+            tagsByMedia.SelectMany(m => m.Value.Select(t => (m.Key, tagIds[t.Name]))), touched);
 
         if (peopleByMedia is null)
         {
             db.Execute("DELETE FROM Tags WHERE Source = @OneDriveSource AND Id NOT IN (SELECT TagId FROM MediaTags)", new { OneDriveSource }, tx);
-            SearchIndex.RefreshTags(db, tx);
+            SearchIndex.RefreshTags(db, tx, touched);
             tx.Commit();
             return 0;
         }
@@ -120,16 +124,38 @@ public sealed class OneDriveMetadataSync(OneDriveClient client, GalleryDatabase 
             personIds[guid] = aliases.TryGetValue(guid, out var alias) ? alias : db.ExecuteScalar<long>(
                 "INSERT INTO People (Id, OneDrivePersonId) VALUES (@id, @guid) ON CONFLICT(OneDrivePersonId) DO UPDATE SET OneDrivePersonId = excluded.OneDrivePersonId RETURNING Id",
                 new { id = Sync.SyncIds.ForPerson(db, tx, guid), guid }, tx);
-        foreach (var (mediaId, people) in peopleByMedia)
-            foreach (var guid in people)
-                db.Execute("INSERT OR IGNORE INTO MediaFaces (MediaId, PersonId) VALUES (@mediaId, @personId)", new { mediaId, personId = personIds[guid] }, tx);
+        // A face link that stays keeps where the face is (which the face sync gave it).
+        Reconcile(db, tx, "MediaFaces", "PersonId",
+            db.Query<(long, long)>("SELECT MediaId, PersonId FROM MediaFaces", transaction: tx),
+            peopleByMedia.SelectMany(m => m.Value.Select(guid => (m.Key, personIds[guid]))), touched);
 
         // Drop OneDrive tags nobody uses any more; keep people the user has named even if OneDrive lost them.
         db.Execute("DELETE FROM Tags WHERE Source = @OneDriveSource AND Id NOT IN (SELECT TagId FROM MediaTags)", new { OneDriveSource }, tx);
         db.Execute("DELETE FROM People WHERE Name IS NULL AND Id NOT IN (SELECT PersonId FROM MediaFaces)", transaction: tx);
 
-        SearchIndex.RefreshTags(db, tx);
+        SearchIndex.RefreshTags(db, tx, touched);
         tx.Commit();
         return personIds.Count;
+    }
+
+    /// <summary>
+    /// Makes a link table's rows (photo, <paramref name="other"/>) the <paramref name="wanted"/> ones, given the ones it
+    /// <paramref name="has"/>: takes out the rest and adds the missing, noting their photos in <paramref name="touched"/>.
+    /// </summary>
+    private static void Reconcile(IDbConnection db, IDbTransaction tx, string table, string other,
+        IEnumerable<(long MediaId, long Other)> has, IEnumerable<(long MediaId, long Other)> wanted, HashSet<long> touched)
+    {
+        var had = has.ToHashSet();
+        var want = wanted.ToHashSet();
+        foreach (var (mediaId, id) in had.Where(l => !want.Contains(l)))
+        {
+            db.Execute($"DELETE FROM {table} WHERE MediaId = @mediaId AND {other} = @id", new { mediaId, id }, tx);
+            touched.Add(mediaId);
+        }
+        foreach (var (mediaId, id) in want.Where(l => !had.Contains(l)))
+        {
+            db.Execute($"INSERT OR IGNORE INTO {table} (MediaId, {other}) VALUES (@mediaId, @id)", new { mediaId, id }, tx);
+            touched.Add(mediaId);
+        }
     }
 }

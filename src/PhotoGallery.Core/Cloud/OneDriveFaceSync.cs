@@ -23,8 +23,11 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
 {
     public const string LastSyncKey = "OneDriveFacesSynced";
     public const string LastFullScanKey = "OneDriveFacesFullScan";
-    /// <summary>OneDrive finds faces a while after upload, so an incremental run always re-reads the newest photos.</summary>
-    private const int MinIncrementalPhotos = 2000;
+    /// <summary>
+    /// OneDrive finds faces a while after upload, perhaps without giving the photo a new ETag, so an incremental run
+    /// always takes the newest photos' faces again (which writes nothing where they're the same).
+    /// </summary>
+    internal int NewestRetaken { get; init; } = 2000;
 
     public async Task<FaceSyncResult> RunAsync(bool fullScan, IProgress<FaceSyncProgress>? progress = null, CancellationToken ct = default)
     {
@@ -53,15 +56,16 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
                 var local = Path.Combine(root, photo.FolderPath.Replace('/', Path.DirectorySeparatorChar), photo.Name);
                 if (!index.TryGetValue(local, out var file)) continue;
                 matched++;
-                if (!fullScan && etags.TryGetValue(file.Id, out var etag) && etag == photo.ETag) continue;
+                if (!fullScan && read > NewestRetaken && etags.TryGetValue(file.Id, out var etag) && etag == photo.ETag) continue;
                 changed.Add((file.Id, photo));
             }
-            faces += StorePage(changed, byId, persons);
-            updated += changed.Count;
+            var stored = StorePage(changed, byId, persons);
+            faces += stored.Faces;
+            updated += stored.Changed;
             progress?.Report(new FaceSyncProgress(read, matched));
             quietPages = changed.Count == 0 ? quietPages + 1 : 0;
             next = page.NextLink;
-            if (!fullScan && read >= MinIncrementalPhotos && quietPages > 0) break;
+            if (!fullScan && read >= NewestRetaken && quietPages > 0) break;
         } while (next is not null);
 
         if (fullScan) DropUnverifiedFaces();
@@ -105,32 +109,63 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
         return id;
     }
 
-    /// <summary>Replaces the faces of these photos; returns how many faces were stored.</summary>
-    private int StorePage(List<(long MediaId, OneDrivePhoto Photo)> photos, Dictionary<string, OneDrivePerson> byId, Dictionary<string, long> persons)
+    /// <summary>One photo's face as stored.</summary>
+    private sealed record StoredFace(long MediaId, long PersonId, double? BoxX, double? BoxY, double? BoxW, double? BoxH, string? OneDriveFaceId);
+
+    /// <summary>
+    /// Makes the faces of these photos OneDrive's, writing only what differs; returns how many faces they have. (Taking
+    /// each photo's faces out and putting them back, as this once did, sent every face to the other computers as a
+    /// change, and held the database long enough on a full scan that other work waiting to write gave up.) Also says how
+    /// many of the photos' faces changed.
+    /// </summary>
+    private (int Faces, int Changed) StorePage(List<(long MediaId, OneDrivePhoto Photo)> photos, Dictionary<string, OneDrivePerson> byId, Dictionary<string, long> persons)
     {
-        if (photos.Count == 0) return 0;
+        if (photos.Count == 0) return (0, 0);
         using var db = database.Open();
         using var tx = db.BeginTransaction();
+        var had = photos.Select(p => p.MediaId).Chunk(500)
+            .SelectMany(chunk => db.Query<StoredFace>(
+                "SELECT MediaId, PersonId, BoxX, BoxY, BoxW, BoxH, OneDriveFaceId FROM MediaFaces WHERE MediaId IN @chunk", new { chunk }, tx))
+            .ToLookup(f => f.MediaId);
         var stored = 0;
+        var touched = new List<long>();
         foreach (var (mediaId, photo) in photos)
         {
+            // An update that changes nothing isn't a change (nothing is sent for it).
             db.Execute("UPDATE Media SET OneDriveItemId = @ItemId, OneDriveETag = @ETag, CloudLive = @IsLive WHERE Id = @mediaId",
                 new { photo.ItemId, photo.ETag, photo.IsLive, mediaId }, tx);
-            db.Execute("DELETE FROM MediaFaces WHERE MediaId = @mediaId", new { mediaId }, tx);
             // A person is listed once per photo; keep their largest face.
+            var faces = new Dictionary<long, StoredFace>();
             foreach (var face in photo.Faces.OrderByDescending(f => f.Box.Area))
             {
                 var personId = Resolve(db, tx, face.PersonId, byId, persons);
-                stored += db.Execute(
-                    """
-                    INSERT OR IGNORE INTO MediaFaces (MediaId, PersonId, BoxX, BoxY, BoxW, BoxH, OneDriveFaceId)
-                    VALUES (@mediaId, @personId, @X, @Y, @Width, @Height, @FaceId)
-                    """, new { mediaId, personId, face.Box.X, face.Box.Y, face.Box.Width, face.Box.Height, face.FaceId }, tx);
+                faces.TryAdd(personId, new StoredFace(mediaId, personId, face.Box.X, face.Box.Y, face.Box.Width, face.Box.Height, face.FaceId));
             }
+            stored += faces.Count;
+            var old = had[mediaId].ToDictionary(f => f.PersonId);
+            var changed = false;
+            foreach (var gone in old.Values.Where(f => !faces.ContainsKey(f.PersonId)))
+            {
+                db.Execute("DELETE FROM MediaFaces WHERE MediaId = @MediaId AND PersonId = @PersonId", gone, tx);
+                changed = true;
+            }
+            foreach (var face in faces.Values)
+            {
+                if (old.TryGetValue(face.PersonId, out var was) && was == face) continue;
+                db.Execute(
+                    """
+                    INSERT INTO MediaFaces (MediaId, PersonId, BoxX, BoxY, BoxW, BoxH, OneDriveFaceId)
+                    VALUES (@MediaId, @PersonId, @BoxX, @BoxY, @BoxW, @BoxH, @OneDriveFaceId)
+                    ON CONFLICT(MediaId, PersonId) DO UPDATE SET
+                        BoxX = excluded.BoxX, BoxY = excluded.BoxY, BoxW = excluded.BoxW, BoxH = excluded.BoxH, OneDriveFaceId = excluded.OneDriveFaceId
+                    """, face, tx);
+                changed = true;
+            }
+            if (changed) touched.Add(mediaId);
         }
-        SearchIndex.RefreshTags(db, tx, photos.Select(p => p.MediaId).ToList());
+        SearchIndex.RefreshTags(db, tx, touched);
         tx.Commit();
-        return stored;
+        return (stored, touched.Count);
     }
 
     /// <summary>After a full scan every photo OneDrive knows has fresh faces; links without a face id are stale.</summary>
@@ -219,6 +254,7 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
     {
         using var db = database.Open();
         using var tx = db.BeginTransaction();
+        var names = db.Query<(long Id, string? Name)>("SELECT Id, Name FROM People", transaction: tx).ToDictionary(p => p.Id, p => p.Name);
         foreach (var person in everyone)
             db.Execute(
                 """
@@ -229,7 +265,11 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
                 WHERE OneDrivePersonId = @Id
                 """, person, tx);
         db.Execute("DELETE FROM People WHERE Id NOT IN (SELECT PersonId FROM MediaFaces) AND (Name IS NULL OR NameFromOneDrive = 1)", transaction: tx);
-        SearchIndex.RefreshTags(db, tx);
+        // Only the photos of people whose name changed are searched for differently (people taken out had none).
+        var renamed = db.Query<(long Id, string? Name)>("SELECT Id, Name FROM People", transaction: tx)
+            .Where(p => !names.TryGetValue(p.Id, out var was) || was != p.Name).Select(p => p.Id).ToList();
+        SearchIndex.RefreshTags(db, tx, renamed.Chunk(500)
+            .SelectMany(chunk => db.Query<long>("SELECT MediaId FROM MediaFaces WHERE PersonId IN @chunk", new { chunk }, tx)).Distinct().ToList());
         var named = db.ExecuteScalar<int>("SELECT count(*) FROM People WHERE Name IS NOT NULL");
         tx.Commit();
         return named;

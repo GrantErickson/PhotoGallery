@@ -45,7 +45,9 @@ public sealed partial class SyncReplica
     {
         Directory.CreateDirectory(folder.Copies);
         using var db = database.Open();
-        using var tx = db.BeginTransaction(); // one snapshot: the rows and how far they include each computer's changes
+        // One snapshot (the rows, and how far they include each computer's changes) that only reads, so writing goes on
+        // while the copy is written.
+        using var tx = db.BeginTransaction(deferred: true);
         var me = ComputerId(db, tx);
         var @base = BaseStamp(db, tx);
         var includes = db.Query<(string Key, long Value)>("SELECT Key, Value FROM _SyncMeta WHERE Key LIKE 'Read:%'", transaction: tx)

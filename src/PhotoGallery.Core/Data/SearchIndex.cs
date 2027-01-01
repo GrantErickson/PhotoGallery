@@ -20,10 +20,6 @@ internal static class SearchIndex
              coalesce((SELECT po.Name || ' ' || po.Kind FROM Media mm JOIN Pois po ON po.Id = mm.PoiId WHERE mm.Id = MediaFts.rowid), ''))
         """;
 
-    /// <summary>Recomputes tags for every row (after a OneDrive sync).</summary>
-    public static void RefreshTags(IDbConnection db, IDbTransaction tx) =>
-        db.Execute($"UPDATE MediaFts SET Tags = {TagsExpression}", transaction: tx, commandTimeout: 600);
-
     /// <summary>
     /// Makes items' whole rows again from the tables (as <see cref="MediaRepository.Upsert"/> does), for changes that
     /// came from another computer, and takes out items no longer in the library.
