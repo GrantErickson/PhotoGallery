@@ -17,6 +17,9 @@ public sealed class IndexingService(AppServices services)
     private int _holds;
     /// <summary>The run loop is going (set and cleared under the gate, unlike the task's own completion).</summary>
     private bool _looping;
+
+    /// <summary>What the last index run said: the status bar says it again once thumbnails have been built.</summary>
+    private string? _indexed;
     private CancellationTokenSource _warmCts = new();
 
     public event Action<IndexProgress>? ProgressChanged;
@@ -166,9 +169,10 @@ public sealed class IndexingService(AppServices services)
 
             if (result is not null)
             {
-                StatusChanged?.Invoke(result.Added + result.Updated + result.Removed == 0
+                _indexed = result.Added + result.Updated + result.Removed == 0
                     ? $"Library up to date · {result.Found:N0} files"
-                    : $"Indexed {result.Found:N0} files · {result.Added:N0} new, {result.Updated:N0} changed, {result.Removed:N0} removed");
+                    : $"Indexed {result.Found:N0} files · {result.Added:N0} new, {result.Updated:N0} changed, {result.Removed:N0} removed";
+                StatusChanged?.Invoke(_indexed);
                 if (result.Added + result.Updated + result.Removed > 0) LibraryChanged?.Invoke();
                 EstimateLocations();
             }
@@ -230,12 +234,20 @@ public sealed class IndexingService(AppServices services)
             services.PlacesOnline.Nudge();
             if (missing.Count == 0) return;
             var done = 0;
-            await Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (id, token) =>
+            try
             {
-                if (services.Media.GetPath(id) is { } path) await services.Thumbnails.GetOrCreateAsync(id, path, token, background: true);
-                var n = Interlocked.Increment(ref done);
-                if (n % 200 == 0 || n == missing.Count) StatusChanged?.Invoke($"Building thumbnails {n:N0} / {missing.Count:N0}");
-            });
+                await Parallel.ForEachAsync(missing, new ParallelOptions { MaxDegreeOfParallelism = 4, CancellationToken = ct }, async (id, token) =>
+                {
+                    if (services.Media.GetPath(id) is { } path) await services.Thumbnails.GetOrCreateAsync(id, path, token, background: true);
+                    var n = Interlocked.Increment(ref done);
+                    if (n % 200 == 0) StatusChanged?.Invoke($"Building thumbnails {n:N0} / {missing.Count:N0}");
+                });
+            }
+            finally
+            {
+                // Done (or stopped): the count isn't news any more, so the status bar goes back to what indexing said.
+                if (done >= 200) StatusChanged?.Invoke(_indexed);
+            }
         }
         catch (OperationCanceledException)
         {
