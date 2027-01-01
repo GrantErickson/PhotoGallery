@@ -36,6 +36,7 @@ public sealed partial class OneDriveConnectPage : Page
     protected override void OnNavigatedFrom(NavigationEventArgs e)
     {
         Session.Captured -= OnConnected;
+        if (!_done) PhotoGallery.Core.Log.Info($"OneDrive connect page left before it connected. {Session.Where(Browser.Source?.ToString())}");
         if (Browser.CoreWebView2 is { } core) Session.Detach(core);
         Browser.Close();
     }

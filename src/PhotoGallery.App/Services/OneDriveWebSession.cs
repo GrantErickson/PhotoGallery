@@ -17,6 +17,9 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
 {
     public const string StartUrl = "https://onedrive.live.com/?view=8";
     private static readonly string[] ApiFilters = ["https://my.microsoftpersonalcontent.com/_api/*", "https://api.onedrive.com/*"];
+    /// <summary>Every request is looked at, to say where a page's signed requests went when none went to the API (names of hosts only).</summary>
+    private const string Everything = "*";
+    private readonly HashSet<string> _otherSigned = new(StringComparer.OrdinalIgnoreCase);
     private static readonly TimeSpan Fresh = TimeSpan.FromMinutes(40);
     private static readonly TimeSpan RefreshTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan RetryAfter = TimeSpan.FromMinutes(5);
@@ -66,16 +69,14 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
     /// <summary>Starts reading Authorization headers from a WebView2's requests to the OneDrive API.</summary>
     public void Attach(CoreWebView2 core)
     {
-        foreach (var filter in ApiFilters)
-            core.AddWebResourceRequestedFilter(filter, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        core.AddWebResourceRequestedFilter(Everything, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
         core.WebResourceRequested += OnWebResourceRequested;
     }
 
     public void Detach(CoreWebView2 core)
     {
         core.WebResourceRequested -= OnWebResourceRequested;
-        foreach (var filter in ApiFilters)
-            core.RemoveWebResourceRequestedFilter(filter, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
+        core.RemoveWebResourceRequestedFilter(Everything, CoreWebView2WebResourceContext.All, CoreWebView2WebResourceRequestSourceKinds.All);
     }
 
     private void OnWebResourceRequested(CoreWebView2 sender, CoreWebView2WebResourceRequestedEventArgs e)
@@ -84,6 +85,12 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
         if (!headers.Contains("Authorization")) return;
         var value = headers.GetHeader("Authorization");
         if (string.IsNullOrWhiteSpace(value) || !value.StartsWith("bearer ", StringComparison.OrdinalIgnoreCase)) return;
+        if (!ApiFilters.Any(f => e.Request.Uri.StartsWith(f.TrimEnd('*'), StringComparison.OrdinalIgnoreCase)))
+        {
+            // Signed, but not to the API this reads: only where it went is kept, for the log when a sign-in doesn't take.
+            if (Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var other) && _otherSigned.Count < 20) _otherSigned.Add(other.Host);
+            return;
+        }
 
         _authorization = value;
         _capturedAt = DateTime.UtcNow;
@@ -141,6 +148,7 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
             view = await HiddenViewAsync();
             view.Navigate(StartUrl);
             await Task.WhenAny(captured.Task, Task.Delay(RefreshTimeout));
+            if (_capturedAt <= before) Log.Info($"OneDrive web session: no signed request to OneDrive's API. {Where(view.Source)}");
             // OneDrive's web app stops until the next renewal, rather than running on in the background.
             view.Navigate("about:blank");
         }
@@ -159,6 +167,19 @@ public sealed class OneDriveWebSession(AppServices services) : IOneDriveWebToken
         Log.Info("OneDrive web session needs signing in again");
         _renewFailedAt = DateTime.UtcNow;
         return null;
+    }
+
+    /// <summary>
+    /// For the log, when a page didn't sign in to the API: where the page ended up (a sign-in page means the cookies
+    /// expired; OneDrive itself means it signed in but called something else) and the hosts its signed requests went to.
+    /// Never a header, a query or a fragment.
+    /// </summary>
+    public string Where(string? pageUrl)
+    {
+        var page = Uri.TryCreate(pageUrl, UriKind.Absolute, out var uri) ? uri.Host + uri.AbsolutePath : "nowhere";
+        var signed = _otherSigned.Count == 0 ? "none" : string.Join(", ", _otherSigned.Order());
+        _otherSigned.Clear();
+        return $"The page ended at {page}; signed requests went elsewhere to: {signed}.";
     }
 
     /// <summary>Forgets the session: the in-memory header and the WebView2 profile's cookies.</summary>
