@@ -225,6 +225,7 @@ public sealed class SimilarityTests : IDisposable
         Assert.Equal(3, _media.GetUtilityBacklog(scoredToo: true).Count);
         Assert.Equal((3L, 3L, 1L), _media.GetUtilityProgress());
         Assert.Equal(1, _media.GetStats().UtilityShots);
+        Assert.Equal((5L, 3L, 1L, 1L), (_media.GetStats().Total, _media.GetStats().Photos, _media.GetStats().Videos, _media.GetStats().Screenshots));
 
         List<long> Timeline() => [.. _media.Query(MediaFilter.Timeline).Select(m => m.Id).Order()];
         List<long> OnlyThem() => [.. _media.Query(new MediaFilter { ScreenshotsOnly = true, IncludeScreenshots = true }).Select(m => m.Id).Order()];

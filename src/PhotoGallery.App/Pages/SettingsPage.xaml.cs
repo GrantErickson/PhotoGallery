@@ -63,7 +63,8 @@ public sealed partial class SettingsPage : Page
         PathsText.Text = $"{version}\nDatabase: {services.Paths.Database}\nThumbnails: {services.Paths.Thumbnails}";
         var stats = await Task.Run(services.Media.GetStats);
         StatsText.Text =
-            $"{stats.Photos:N0} photos · {stats.Videos:N0} videos · {stats.Screenshots:N0} screenshots · {stats.UtilityShots:N0} utility shots\n" +
+            $"{stats.Total:N0} in the library: {stats.Photos:N0} photos · {stats.Videos:N0} videos · {stats.Screenshots:N0} screenshots\n" +
+            $"{stats.UtilityShots:N0} of them are utility shots (receipts, documents and the like)\n" +
             $"Live & motion: {stats.LocalPairs:N0} with local video, {stats.Embedded:N0} with embedded video, {stats.Cloud:N0} with video in OneDrive";
     }
 

@@ -17,6 +17,8 @@ public sealed class FolderRow
 
 public sealed class LibraryStats
 {
+    /// <summary>Everything the library shows: photos, videos and screenshots, without the video halves of Live Photos.</summary>
+    public long Total { get; init; }
     public long Photos { get; init; }
     public long Videos { get; init; }
     public long Screenshots { get; init; }
@@ -835,6 +837,7 @@ public sealed class MediaRepository(GalleryDatabase database)
         return db.QuerySingle<LibraryStats>(
             $"""
             SELECT
+              coalesce(sum(NOT (m.Kind = 2 AND m.IsHidden = 1)), 0) AS Total,
               coalesce(sum(m.Kind IN (1, 3) AND m.IsScreenshot = 0), 0) AS Photos,
               coalesce(sum(m.Kind = 2 AND m.IsHidden = 0), 0) AS Videos,
               coalesce(sum(m.IsScreenshot), 0) AS Screenshots,
