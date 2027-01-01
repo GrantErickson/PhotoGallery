@@ -468,7 +468,11 @@ public sealed partial class SettingsPage : Page
         CloudSyncText.Text = "OneDrive's tags (things, places, categories) are read in the background once a day; people and their faces " +
                              "too once OneDrive is connected below (every photo once a month, new ones daily). " +
                              (last is { } when ? $"Last read {when.ToLocalTime():g}." : "Not read yet.");
-        SyncButton.IsEnabled = oneDrive.IsSignedIn || App.Services.WebSession.IsConnected;
+        // Only what a sign-in that works can read is offered: tags need the account above, people OneDrive connected below.
+        var readsTags = oneDrive.IsSignedIn;
+        var readsPeople = App.Services.WebSession is { IsConnected: true, NeedsSignIn: false };
+        SyncButton.Visibility = readsTags || readsPeople ? Visibility.Visible : Visibility.Collapsed;
+        SyncButton.Content = readsTags && readsPeople ? "Read tags and people now" : readsTags ? "Read tags now" : "Read people now";
         SignInButton.Visibility = oneDrive.IsSignedIn ? Visibility.Collapsed : Visibility.Visible;
         SignOutButton.Visibility = oneDrive.IsSignedIn ? Visibility.Visible : Visibility.Collapsed;
 
