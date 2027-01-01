@@ -19,6 +19,9 @@ public sealed class UpdateService
     /// <summary>The launcher that starts this copy again and brings it up to date; null in any copy but the everyday one.</summary>
     public string? Launcher => _copy?.Launcher;
 
+    /// <summary>This copy's build, "2026-12-31 14:05 (14df64d)"; null in any copy but the everyday one.</summary>
+    public string? Build => _copy?.Build;
+
     /// <summary>The release ready to be taken by starting again, once one is.</summary>
     public string? ReadyBuild { get; private set; }
 

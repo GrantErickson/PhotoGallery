@@ -57,7 +57,10 @@ public sealed partial class SettingsPage : Page
         await RefreshPublishAsync();
         await RefreshTranscriptsAsync();
         var services = App.Services;
-        PathsText.Text = $"Database: {services.Paths.Database}\nThumbnails: {services.Paths.Thumbnails}";
+        var version = services.Updates.Build is { } build
+            ? $"Version: {build}" + (services.Updates.ReadyBuild is { } ready ? $" (newer one waiting: {ready}; it's taken when Photo Gallery next starts)" : "")
+            : $"Version: a copy run from {AppContext.BaseDirectory.TrimEnd('\\')}, not the installed one";
+        PathsText.Text = $"{version}\nDatabase: {services.Paths.Database}\nThumbnails: {services.Paths.Thumbnails}";
         var stats = await Task.Run(services.Media.GetStats);
         StatsText.Text =
             $"{stats.Photos:N0} photos · {stats.Videos:N0} videos · {stats.Screenshots:N0} screenshots · {stats.UtilityShots:N0} utility shots\n" +

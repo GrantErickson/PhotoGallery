@@ -425,6 +425,8 @@ Gallery`, then starts it. Run it again to update; close Photo Gallery first.
   would, and it opens again on the new version a moment later. Otherwise the update is taken the next time Photo
   Gallery starts. Photo Gallery looks for one a minute after it starts, then every 5 minutes. The other **Restart now**
   buttons, in Settings, take an update that's there too.
+- **Which version is running** is at the bottom of Settings, under Library: when it was built and from which commit,
+  and whether a newer one is waiting.
 - **What it did** is in `launcher.log`, in `%LocalAppData%\PhotoGallery`: each update, and any file OneDrive couldn't
   download.
 - **Each computer runs its own copy**, in `%LocalAppData%\Programs\PhotoGallery`, never the one in OneDrive. That way an
