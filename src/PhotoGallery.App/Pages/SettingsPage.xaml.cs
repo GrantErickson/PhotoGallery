@@ -193,6 +193,7 @@ public sealed partial class SettingsPage : Page
         var shared = sharing.IsShared;
         var missing = sharing.FolderMissing; // shared, so Share and Join would be wrong: the folder has to come (or its photo folder be added)
         var found = !shared && !pending && !missing ? Core.Sync.LibraryFolder.Find(services.Settings.LibraryRoots) : null;
+        SharingTitle.Text = shared ? "Shared with your other computers" : "Share this library with your other computers";
         ShareStartButton.Visibility = Show(!shared && !pending && !missing && found is null);
         ShareJoinButton.Visibility = Show(found is not null);
         ShareRestartButton.Visibility = Show(pending);

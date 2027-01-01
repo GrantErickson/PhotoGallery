@@ -52,7 +52,7 @@
             </StackPanel>
 
             <StackPanel Spacing="8">
-                <TextBlock Text="Share this library with your other computers" Style="{StaticResource SubtitleTextBlockStyle}" />
+                <TextBlock x:Name="SharingTitle" Text="Share this library with your other computers" Style="{StaticResource SubtitleTextBlockStyle}" />
                 <TextBlock TextWrapping="Wrap" Foreground="{ThemeResource TextFillColorSecondaryBrush}"
                            Text="Each computer keeps its own copy of the library, kept in step through a folder named Photo Gallery Database in the photo folder in your OneDrive: ratings, tags, albums, people, edits, search data and thumbnails made on any of them reach the others. A computer with that photo folder in its library uses the library from it by itself. The photos and videos stay where they are in OneDrive; a computer that doesn't keep them all on its disk downloads one when you open it. One computer, which keeps every photo on its disk, is in charge: it removes photos that are gone, works with OneDrive's people, tags and publishing, looks up place names, compresses videos and writes a full copy of the library every week, after which the changes it has go. Nothing goes anywhere but your OneDrive." />
                 <TextBlock x:Name="SharingStatusText" TextWrapping="Wrap" IsTextSelectionEnabled="True" />
