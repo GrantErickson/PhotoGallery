@@ -44,6 +44,7 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
         var etags = LoadETags();
         var persons = LoadPersonMap();
         int read = 0, matched = 0, updated = 0, faces = 0, quietPages = 0;
+        var leftOut = new List<(string Path, IReadOnlyList<string> Why)>(); // faces OneDrive listed that can't be shown
         string? next = null;
         do
         {
@@ -56,6 +57,7 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
                 var local = Path.Combine(root, photo.FolderPath.Replace('/', Path.DirectorySeparatorChar), photo.Name);
                 if (!index.TryGetValue(local, out var file)) continue;
                 matched++;
+                if (photo.LeftOut.Count > 0) leftOut.Add((local, photo.LeftOut));
                 if (!fullScan && read > NewestRetaken && etags.TryGetValue(file.Id, out var etag) && etag == photo.ETag) continue;
                 changed.Add((file.Id, photo));
             }
@@ -67,6 +69,7 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
             next = page.NextLink;
             if (!fullScan && read >= NewestRetaken && quietPages > 0) break;
         } while (next is not null);
+        ReportLeftOut(leftOut);
 
         if (fullScan) DropUnverifiedFaces();
         var remapped = await ResolveUnlistedAsync(driveId, byId, persons, ct);
@@ -78,6 +81,31 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
         media.SetSyncValue(LastSyncKey, now);
         if (fullScan) media.SetSyncValue(LastFullScanKey, now);
         return new FaceSyncResult(everyone.Count, named, read, matched, updated, faces, remapped, combined, fullScan, clock.Elapsed);
+    }
+
+    /// <summary>The file, beside the database, listing the photos read in the last run with faces OneDrive listed that can't be shown.</summary>
+    public string LeftOutFile => Path.Combine(Path.GetDirectoryName(database.Path)!, "faces-left-out.txt");
+
+    /// <summary>
+    /// Says which faces OneDrive listed that aren't shown here (no person yet, no box, no photo size): counted in the
+    /// log, each photo in <see cref="LeftOutFile"/>. So a photo missing faces can be told apart: OneDrive didn't list
+    /// any, or listed some that couldn't be used.
+    /// </summary>
+    private void ReportLeftOut(List<(string Path, IReadOnlyList<string> Why)> leftOut)
+    {
+        static string Why(IEnumerable<string> reasons) =>
+            string.Join(", ", reasons.GroupBy(r => r).OrderByDescending(g => g.Count()).Select(g => $"{g.Count():N0} {g.Key}"));
+        try
+        {
+            File.WriteAllLines(LeftOutFile, leftOut.Select(l => $"{l.Path}\t{Why(l.Why)}"));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            Log.Error($"OneDrive face sync: couldn't write {LeftOutFile}", e);
+        }
+        if (leftOut.Count > 0)
+            Log.Info($"OneDrive face sync: {leftOut.Sum(l => l.Why.Count):N0} faces OneDrive listed on {leftOut.Count:N0} photos aren't shown here " +
+                     $"({Why(leftOut.SelectMany(l => l.Why))}); each photo is in {LeftOutFile}");
     }
 
     private Dictionary<long, string> LoadETags()

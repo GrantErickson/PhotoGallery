@@ -29,7 +29,11 @@ public readonly record struct FaceBox(double X, double Y, double Width, double H
 public sealed record OneDriveFace(string FaceId, string PersonId, FaceBox Box);
 
 /// <summary>A photo in OneDrive with the faces detected in it, and whether OneDrive has its Live Photo video.</summary>
-public sealed record OneDrivePhoto(string ItemId, string Name, string? FolderPath, string? ETag, IReadOnlyList<OneDriveFace> Faces, bool IsLive = false);
+public sealed record OneDrivePhoto(string ItemId, string Name, string? FolderPath, string? ETag, IReadOnlyList<OneDriveFace> Faces, bool IsLive = false)
+{
+    /// <summary>Why each face OneDrive listed that isn't in <see cref="Faces"/> was left out ("no person", "no box", "no photo size").</summary>
+    public IReadOnlyList<string> LeftOut { get; init; } = [];
+}
 
 public sealed record OneDrivePhotoPage(IReadOnlyList<OneDrivePhoto> Photos, string? NextLink);
 
@@ -173,20 +177,34 @@ public sealed class OneDrivePeopleClient(IOneDriveWebToken token, HttpMessageHan
         }
 
         var faces = new List<OneDriveFace>();
-        if (e.TryGetProperty("image", out var image) && Num(image, "width") is double width and > 0 && Num(image, "height") is double height and > 0 &&
-            e.TryGetProperty("detectedEntities", out var detected) && detected.ValueKind == JsonValueKind.Array)
+        var leftOut = new List<string>();
+        if (e.TryGetProperty("detectedEntities", out var detected) && detected.ValueKind == JsonValueKind.Array)
         {
+            double? size = e.TryGetProperty("image", out var image) && Num(image, "width") is double width and > 0 && Num(image, "height") is double height and > 0
+                ? Math.Max(width, height) : null;
             foreach (var face in detected.EnumerateArray())
             {
                 if (Str(face, "id") is not { } faceId ||
-                    !face.TryGetProperty("recognizedEntity", out var entity) || Str(entity, "id") is not { } personId) continue;
+                    !face.TryGetProperty("recognizedEntity", out var entity) || Str(entity, "id") is not { } personId)
+                {
+                    leftOut.Add("no person");
+                    continue;
+                }
                 var left = Num(face, "boundingBoxLeft");
                 var top = Num(face, "boundingBoxTop");
                 var w = Num(face, "boundingBoxWidth");
                 var h = Num(face, "boundingBoxHeight");
-                if (left is null || top is null || w is not > 0 || h is not > 0) continue;
+                if (left is null || top is null || w is not > 0 || h is not > 0)
+                {
+                    leftOut.Add("no box");
+                    continue;
+                }
+                if (size is not { } longSide)
+                {
+                    leftOut.Add("no photo size");
+                    continue;
+                }
                 // Pixels of an upright frame whose long side is image's long side (see FaceBox).
-                var longSide = Math.Max(width, height);
                 var box = new FaceBox(
                     Math.Clamp(left.Value / longSide, 0, 1), Math.Clamp(top.Value / longSide, 0, 1),
                     Math.Clamp(w.Value / longSide, 0, 1), Math.Clamp(h.Value / longSide, 0, 1));
@@ -195,7 +213,7 @@ public sealed class OneDrivePeopleClient(IOneDriveWebToken token, HttpMessageHan
         }
         // A Live Photo has an (empty) "livePhoto" object in its photo facet.
         var live = e.TryGetProperty("photo", out var photo) && photo.ValueKind == JsonValueKind.Object && photo.TryGetProperty("livePhoto", out _);
-        return new OneDrivePhoto(id, name, folder, Str(e, "@odata.etag"), faces, live);
+        return new OneDrivePhoto(id, name, folder, Str(e, "@odata.etag"), faces, live) { LeftOut = leftOut };
     }
 
     private static string? Str(JsonElement e, string name) =>

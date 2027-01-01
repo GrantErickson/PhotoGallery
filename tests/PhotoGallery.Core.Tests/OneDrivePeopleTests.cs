@@ -106,11 +106,19 @@ public sealed class OneDrivePeopleTests : IDisposable
         Assert.Equal("Pictures/Camera Roll/2026", photo.FolderPath);
         Assert.False(photo.IsLive);
         var face = Assert.Single(photo.Faces); // a face without a person is skipped
+        Assert.Equal(["no person"], photo.LeftOut); // and said to be
         Assert.Equal("p1", face.PersonId);
         Assert.Equal(new FaceBox(0.25, 0.1875, 0.1, 0.075), face.Box); // 4000 × 3000: all over 4000
         Assert.Equal((1000.0, 750.0, 400.0, 300.0), face.Box.In(4000, 3000));
         // An iPhone HEIC OneDrive calls 4032 × 3024 that displays cropped to 4032 × 2268: same long side, same pixels.
         Assert.Equal(1000 * 4032 / 4000.0, face.Box.In(4032, 2268).X, 6);
+
+        // A listing without the photo's size: its faces can't be placed, and are said to be left out.
+        using var sizeless = JsonDocument.Parse(Photo("D!2", "Pictures", "b.heic", "e2", Face("f2", "p1", 10, 10, 50, 50))
+            .Replace("\"image\":{\"width\":4000,\"height\":3000},", ""));
+        var noSize = OneDrivePeopleClient.ParsePhoto(sizeless.RootElement)!;
+        Assert.Empty(noSize.Faces);
+        Assert.Equal(["no photo size"], noSize.LeftOut);
     }
 
     [Fact]
