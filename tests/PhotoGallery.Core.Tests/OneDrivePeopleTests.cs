@@ -135,6 +135,28 @@ public sealed class OneDrivePeopleTests : IDisposable
     }
 
     [Fact]
+    public void A_read_says_which_step_it_is_on_and_how_far_through()
+    {
+        var was = System.Globalization.CultureInfo.CurrentCulture;
+        System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.GetCultureInfo("en-US");
+        try
+        {
+            // The first step says another follows, so a count starting again isn't taken for starting over.
+            Assert.Equal("OneDrive, step 1 of 2: reading tags… (one more step follows)", ReadProgress.Text(1, 2, "reading tags", null, 318420, "files in OneDrive"));
+            Assert.Equal("OneDrive, step 1 of 2: reading tags… 120,000 of about 318,420 files in OneDrive (37%)",
+                ReadProgress.Text(1, 2, "reading tags", 120000, 318420, "files in OneDrive"));
+            Assert.Equal("OneDrive, step 2 of 2: reading people and faces…", ReadProgress.Text(2, 2, "reading people and faces", null, null, "photos in OneDrive"));
+            // Never read to the end before: only the count. More than last time: not yet done.
+            Assert.Equal("OneDrive, step 2 of 2: reading people and faces… 5,000 photos in OneDrive",
+                ReadProgress.Text(2, 2, "reading people and faces", 5000, null, "photos in OneDrive"));
+            Assert.EndsWith("(99%)", ReadProgress.Text(2, 2, "reading people and faces", 270000, 268534, "photos in OneDrive"));
+            // One step alone isn't numbered.
+            Assert.Equal("OneDrive: checking for new faces… 2,000 photos in OneDrive", ReadProgress.Text(1, 1, "checking for new faces", 2000, null, "photos in OneDrive"));
+        }
+        finally { System.Globalization.CultureInfo.CurrentCulture = was; }
+    }
+
+    [Fact]
     public async Task A_run_says_whose_faces_changed_so_only_their_pictures_are_made_again()
     {
         AddPhoto(@"D:\OneDrive\Pictures\2024\a.jpg");

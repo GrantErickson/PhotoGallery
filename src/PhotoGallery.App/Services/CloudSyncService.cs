@@ -32,6 +32,12 @@ public sealed class CloudSyncService(AppServices services)
 
     private static bool Stale(DateTime? last, TimeSpan age) => last is null || DateTime.UtcNow - last > age;
 
+    /// <summary>How many items, and photos, OneDrive had the last time each was read to the end: what a read is part-way to.</summary>
+    private const string TagItemsKey = "OneDriveMetadataItems", FacePhotosKey = "OneDriveFacesPhotos";
+
+    private int? LastCount(string key) =>
+        int.TryParse(services.Media.GetSyncValue(key), NumberStyles.None, CultureInfo.InvariantCulture, out var count) && count > 0 ? count : null;
+
     /// <summary>Syncs whatever is connected and older than a day.</summary>
     public void SyncIfStale()
     {
@@ -59,17 +65,23 @@ public sealed class CloudSyncService(AppServices services)
             var messages = new List<string>();
             try
             {
-                if (tags && services.OneDrive.IsSignedIn)
+                var readTags = tags && services.OneDrive.IsSignedIn;
+                var readPeople = people && services.PeopleOnline.IsConnected;
+                var steps = (readTags ? 1 : 0) + (readPeople ? 1 : 0);
+                if (readTags)
                 {
                     try
                     {
-                        StatusChanged?.Invoke("Reading tags from OneDrive…");
+                        var before = LastCount(TagItemsKey);
+                        StatusChanged?.Invoke(ReadProgress.Text(1, steps, "reading tags", null, before, "files in OneDrive"));
                         var sync = new OneDriveMetadataSync(services.OneDrive, services.Database, services.Media, services.Settings);
                         // Once people come from the web session, the list's pre-merge person ids would only add duplicates.
                         var result = await sync.RunAsync(includePeople: LastFaceSync is null, new Progress<MetadataSyncProgress>(p =>
-                            StatusChanged?.Invoke($"Reading tags from OneDrive… {p.ItemsRead:N0} items")));
+                            StatusChanged?.Invoke(ReadProgress.Text(1, steps, "reading tags", p.ItemsRead, before, "files in OneDrive"))));
                         Log.Info($"OneDrive metadata sync: {result}");
-                        messages.Add($"{result.Tagged:N0} photos tagged");
+                        services.Media.SetSyncValue(TagItemsKey, result.ItemsRead.ToString(CultureInfo.InvariantCulture));
+                        // OneDrive lists every file it holds, documents too: said, so its count isn't taken for the library's.
+                        messages.Add($"{result.Tagged:N0} photos tagged ({result.Matched:N0} of OneDrive's {result.ItemsRead:N0} files are in the library)");
                         Completed?.Invoke();
                     }
                     catch (Exception ex)
@@ -81,22 +93,26 @@ public sealed class CloudSyncService(AppServices services)
                     }
                 }
 
-                if (people && services.PeopleOnline.IsConnected)
+                if (readPeople)
                 {
                     try
                     {
                         var full = fullFaceScan || Stale(LastFullFaceScan, FullScanAge);
-                        var verb = full ? "Reading people and faces from OneDrive" : "Checking OneDrive for new faces";
-                        StatusChanged?.Invoke($"{verb}…");
+                        // Only a read of every photo has an end to be part-way to; a check for new faces stops when it has them.
+                        var doing = full ? "reading people and faces" : "checking for new faces";
+                        var before = full ? LastCount(FacePhotosKey) : null;
+                        StatusChanged?.Invoke(ReadProgress.Text(steps, steps, doing, null, before, "photos in OneDrive"));
                         var sync = new OneDriveFaceSync(services.PeopleOnline, services.Database, services.Media, services.Settings) { MeasureShown = MeasureShownAsync };
                         var result = await sync.RunAsync(full, new Progress<FaceSyncProgress>(p =>
-                            StatusChanged?.Invoke($"{verb}… {p.PhotosRead:N0} photos")));
+                            StatusChanged?.Invoke(ReadProgress.Text(steps, steps, doing, p.PhotosRead, before, "photos in OneDrive"))));
                         Log.Info($"OneDrive face sync: {result}");
+                        if (full) services.Media.SetSyncValue(FacePhotosKey, result.PhotosRead.ToString(CultureInfo.InvariantCulture));
                         // Avatars are re-cropped from the new face boxes: only those of the people a face changed for
                         // (all 3,000 after every check made People slow to show its faces each time).
                         if (sync.EveryoneChanged) services.Faces.Clear();
                         else services.Faces.Forget(sync.PeopleChanged);
-                        messages.Add($"{result.People:N0} people, {result.Named:N0} named");
+                        messages.Add($"{result.People:N0} people, {result.Named:N0} named" +
+                                     (full ? $" ({result.PhotosMatched:N0} of OneDrive's {result.PhotosRead:N0} photos are in the library)" : ""));
                         Completed?.Invoke();
                     }
                     catch (Exception ex)
