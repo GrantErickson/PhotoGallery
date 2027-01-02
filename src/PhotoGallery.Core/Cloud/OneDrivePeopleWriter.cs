@@ -33,6 +33,12 @@ public sealed class OneDrivePeopleWriter(OneDrivePeopleClient client, PeopleRepo
                     case PeopleChangeKind.Merge when change.IntoPersonId is { } into && change.Name is { } name:
                         await client.MergeAsync(_driveId, change.OneDrivePersonId, into, name, ct);
                         break;
+                    case PeopleChangeKind.RemoveFace when change.FaceId is { } face:
+                        await client.RemoveFaceAsync(_driveId, change.OneDrivePersonId, face, ct);
+                        break;
+                    case PeopleChangeKind.AssignFace when change is { FaceId: { } face, ItemId: { } item, IntoPersonId: { } into }:
+                        await client.AssignFaceAsync(_driveId, item, face, into, ct);
+                        break;
                     default:
                         people.FailChange(change.Id, $"Not a change OneDrive can take ({change.Kind}).", refused: true);
                         refused++;
@@ -42,12 +48,12 @@ public sealed class OneDrivePeopleWriter(OneDrivePeopleClient client, PeopleRepo
                 sent++;
                 Log.Info($"People: sent a {change.Kind} to OneDrive");
             }
-            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound && change.Kind == PeopleChangeKind.Merge)
+            catch (HttpRequestException ex) when (ex.StatusCode == HttpStatusCode.NotFound && change.Kind is PeopleChangeKind.Merge or PeopleChangeKind.RemoveFace)
             {
-                // Merged already (in OneDrive, or by an earlier try whose answer got lost): nothing left to do.
+                // Done already (in OneDrive, or by an earlier try whose answer got lost): nothing left to do.
                 people.CompleteChange(change);
                 sent++;
-                Log.Info("People: a merge was already done in OneDrive");
+                Log.Info($"People: a {change.Kind} was already done in OneDrive");
             }
             catch (HttpRequestException ex) when (ex.StatusCode is HttpStatusCode.BadRequest or HttpStatusCode.NotFound or HttpStatusCode.Conflict
                                                       or HttpStatusCode.Gone or HttpStatusCode.UnprocessableEntity)

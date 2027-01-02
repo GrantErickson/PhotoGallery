@@ -34,6 +34,21 @@ public static class PeopleChangeKind
 {
     public const string Rename = "name";
     public const string Merge = "merge";
+    /// <summary>A face taken off a person ("not this person").</summary>
+    public const string RemoveFace = "unface";
+    /// <summary>A face given to a person ("it's actually…", or "it is them after all").</summary>
+    public const string AssignFace = "face";
+}
+
+/// <summary>A face taken off someone in a photo by hand, and who it was said to be instead, if anyone.</summary>
+public sealed class RejectedFace
+{
+    public long MediaId { get; init; }
+    public long PersonId { get; init; }
+    public string? Name { get; init; }
+    public long? ActualPersonId { get; init; }
+    public string? ActualName { get; init; }
+    public string DisplayName => Name ?? "Unnamed person";
 }
 
 /// <summary>A name or merge made here, waiting to be sent to OneDrive (or refused by it).</summary>
@@ -47,6 +62,9 @@ public sealed class PeopleChange
     public string? IntoPersonId { get; init; }
     /// <summary>The name given; for a merge, the name of the person merged into.</summary>
     public string? Name { get; init; }
+    /// <summary>For a face change: the photo in OneDrive, and the face in it.</summary>
+    public string? ItemId { get; init; }
+    public string? FaceId { get; init; }
     public long Attempts { get; init; }
     public bool Failed { get; init; }
     public string? LastError { get; init; }
@@ -291,6 +309,123 @@ public sealed class PeopleRepository(GalleryDatabase database)
         return true;
     }
 
+    // ---------- Not this person ----------
+
+    private sealed class RejectionAsItWas
+    {
+        public double? BoxX { get; init; }
+        public double? BoxY { get; init; }
+        public double? BoxW { get; init; }
+        public double? BoxH { get; init; }
+        public string? FaceId { get; init; }
+        public long? Actual { get; init; }
+    }
+
+    private sealed record FaceAsItWas(long MediaId, double? BoxX, double? BoxY, double? BoxW, double? BoxH, string? OneDriveFaceId, string? ItemId);
+
+    /// <summary>
+    /// Says these photos aren't of this person: their face comes off each (kept as it was in FaceRejections, so a later
+    /// read from OneDrive doesn't put it back, and it can be undone), and with <paramref name="actualPersonId"/> goes to
+    /// who it really is. Sent to OneDrive too, as its own People page sends it. Returns how many photos changed.
+    /// </summary>
+    public int NotThisPerson(long personId, IReadOnlyCollection<long> mediaIds, long? actualPersonId = null)
+    {
+        if (mediaIds.Count == 0 || actualPersonId == personId) return 0;
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        var guid = db.ExecuteScalar<string?>("SELECT OneDrivePersonId FROM People WHERE Id = @personId", new { personId }, tx);
+        var actualGuid = actualPersonId is null ? null
+            : db.ExecuteScalar<string?>("SELECT OneDrivePersonId FROM People WHERE Id = @actualPersonId", new { actualPersonId }, tx);
+        var faces = mediaIds.Chunk(500).SelectMany(chunk => db.Query<FaceAsItWas>(
+            """
+            SELECT f.MediaId, f.BoxX, f.BoxY, f.BoxW, f.BoxH, f.OneDriveFaceId, m.OneDriveItemId AS ItemId
+            FROM MediaFaces f JOIN Media m ON m.Id = f.MediaId WHERE f.PersonId = @personId AND f.MediaId IN @chunk
+            """, new { personId, chunk }, tx)).ToList();
+        var at = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var queued = false;
+        foreach (var face in faces)
+        {
+            db.Execute(
+                """
+                INSERT OR REPLACE INTO FaceRejections (MediaId, PersonId, OneDriveFaceId, BoxX, BoxY, BoxW, BoxH, ActualPersonId, At)
+                VALUES (@MediaId, @personId, @OneDriveFaceId, @BoxX, @BoxY, @BoxW, @BoxH, @actualPersonId, @at)
+                """, new { face.MediaId, personId, face.OneDriveFaceId, face.BoxX, face.BoxY, face.BoxW, face.BoxH, actualPersonId, at }, tx);
+            db.Execute("DELETE FROM MediaFaces WHERE MediaId = @MediaId AND PersonId = @personId", new { face.MediaId, personId }, tx);
+            if (actualPersonId is not null)
+            {
+                // They are this person after all, whatever was said of them in this photo before.
+                db.Execute("DELETE FROM FaceRejections WHERE MediaId = @MediaId AND PersonId = @actualPersonId", new { face.MediaId, actualPersonId }, tx);
+                db.Execute(
+                    """
+                    INSERT OR IGNORE INTO MediaFaces (MediaId, PersonId, BoxX, BoxY, BoxW, BoxH, OneDriveFaceId)
+                    VALUES (@MediaId, @actualPersonId, @BoxX, @BoxY, @BoxW, @BoxH, @OneDriveFaceId)
+                    """, new { face.MediaId, actualPersonId, face.BoxX, face.BoxY, face.BoxW, face.BoxH, face.OneDriveFaceId }, tx);
+            }
+            if (face.OneDriveFaceId is null || guid is null) continue; // nothing OneDrive would know it by
+            if (actualPersonId is null) queued |= QueueFace(db, tx, PeopleChangeKind.RemoveFace, guid, null, face.ItemId, face.OneDriveFaceId);
+            else if (actualGuid is not null && face.ItemId is not null)
+                queued |= QueueFace(db, tx, PeopleChangeKind.AssignFace, guid, actualGuid, face.ItemId, face.OneDriveFaceId);
+        }
+        SearchIndex.RefreshTags(db, tx, faces.Select(f => f.MediaId).ToList());
+        tx.Commit();
+        if (queued) ChangesQueued?.Invoke();
+        return faces.Count;
+    }
+
+    /// <summary>
+    /// Takes back a "not this person": the face goes back on them as it was (and off whoever it was said to be), here
+    /// and in OneDrive. False if nothing had been said of them in this photo.
+    /// </summary>
+    public bool ItIsThem(long mediaId, long personId)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        var face = db.QuerySingleOrDefault<RejectionAsItWas>(
+            "SELECT BoxX, BoxY, BoxW, BoxH, OneDriveFaceId AS FaceId, ActualPersonId AS Actual FROM FaceRejections WHERE MediaId = @mediaId AND PersonId = @personId",
+            new { mediaId, personId }, tx);
+        if (face is null) return false;
+        db.Execute("DELETE FROM FaceRejections WHERE MediaId = @mediaId AND PersonId = @personId", new { mediaId, personId }, tx);
+        if (face.Actual is { } actual)
+            db.Execute("DELETE FROM MediaFaces WHERE MediaId = @mediaId AND PersonId = @actual AND OneDriveFaceId IS @FaceId", new { mediaId, actual, face.FaceId }, tx);
+        db.Execute(
+            """
+            INSERT OR REPLACE INTO MediaFaces (MediaId, PersonId, BoxX, BoxY, BoxW, BoxH, OneDriveFaceId)
+            VALUES (@mediaId, @personId, @BoxX, @BoxY, @BoxW, @BoxH, @FaceId)
+            """, new { mediaId, personId, face.BoxX, face.BoxY, face.BoxW, face.BoxH, face.FaceId }, tx);
+        var guid = db.ExecuteScalar<string?>("SELECT OneDrivePersonId FROM People WHERE Id = @personId", new { personId }, tx);
+        var itemId = db.ExecuteScalar<string?>("SELECT OneDriveItemId FROM Media WHERE Id = @mediaId", new { mediaId }, tx);
+        var fromGuid = face.Actual is null ? null : db.ExecuteScalar<string?>("SELECT OneDrivePersonId FROM People WHERE Id = @id", new { id = face.Actual }, tx);
+        // Given back in OneDrive the way a face is given to anyone: from whoever has it now (nobody, after a plain removal).
+        var queued = face.FaceId is not null && guid is not null && itemId is not null &&
+                     QueueFace(db, tx, PeopleChangeKind.AssignFace, fromGuid ?? guid, guid, itemId, face.FaceId);
+        SearchIndex.RefreshTags(db, tx, [mediaId]);
+        tx.Commit();
+        if (queued) ChangesQueued?.Invoke();
+        return true;
+    }
+
+    /// <summary>The faces taken off people in this photo by hand, to show and to take back.</summary>
+    public List<RejectedFace> GetRejectedIn(long mediaId)
+    {
+        using var db = database.Open();
+        return db.Query<RejectedFace>(
+            """
+            SELECT r.MediaId, r.PersonId, p.Name, r.ActualPersonId, a.Name AS ActualName
+            FROM FaceRejections r JOIN People p ON p.Id = r.PersonId LEFT JOIN People a ON a.Id = r.ActualPersonId
+            WHERE r.MediaId = @mediaId ORDER BY (p.Name IS NULL), p.Name
+            """, new { mediaId }).AsList();
+    }
+
+    private static bool QueueFace(SqliteConnection db, SqliteTransaction tx, string kind, string guid, string? into, string? itemId, string faceId)
+    {
+        // Said again of the same face before the first was sent: only the last stands.
+        db.Execute("DELETE FROM PeopleChanges WHERE FaceId = @faceId AND Failed = 0 AND Kind IN ('unface', 'face')", new { faceId }, tx);
+        db.Execute(
+            "INSERT INTO PeopleChanges (Id, Kind, OneDrivePersonId, IntoPersonId, ItemId, FaceId, Created) VALUES (@id, @kind, @guid, @into, @itemId, @faceId, @created)",
+            new { id = Sync.SyncIds.New(), kind, guid, into, itemId, faceId, created = DateTimeOffset.UtcNow.ToUnixTimeSeconds() }, tx);
+        return true;
+    }
+
     // ---------- Changes for OneDrive ----------
 
     /// <summary>Changes waiting to be sent to OneDrive, in the order they were made; or those OneDrive refused.</summary>
@@ -298,7 +433,7 @@ public sealed class PeopleRepository(GalleryDatabase database)
     {
         using var db = database.Open();
         return db.Query<PeopleChange>(
-            "SELECT Id, Kind, OneDrivePersonId, IntoPersonId, Name, Attempts, Failed, LastError FROM PeopleChanges WHERE Failed = @refused ORDER BY Id",
+            "SELECT Id, Kind, OneDrivePersonId, IntoPersonId, Name, ItemId, FaceId, Attempts, Failed, LastError FROM PeopleChanges WHERE Failed = @refused ORDER BY Id",
             new { refused }).AsList();
     }
 
@@ -308,8 +443,9 @@ public sealed class PeopleRepository(GalleryDatabase database)
         using var db = database.Open();
         using var tx = db.BeginTransaction();
         db.Execute("DELETE FROM PeopleChanges WHERE Id = @Id", new { change.Id }, tx);
-        db.Execute("UPDATE People SET NameFromOneDrive = 1 WHERE OneDrivePersonId = @guid AND Name = @Name",
-            new { guid = change.Kind == PeopleChangeKind.Merge ? change.IntoPersonId : change.OneDrivePersonId, change.Name }, tx);
+        if (change.Kind is PeopleChangeKind.Rename or PeopleChangeKind.Merge)
+            db.Execute("UPDATE People SET NameFromOneDrive = 1 WHERE OneDrivePersonId = @guid AND Name = @Name",
+                new { guid = change.Kind == PeopleChangeKind.Merge ? change.IntoPersonId : change.OneDrivePersonId, change.Name }, tx);
         tx.Commit();
     }
 
@@ -358,10 +494,15 @@ public sealed class PeopleRepository(GalleryDatabase database)
         db.Execute("INSERT OR IGNORE INTO PersonAliases (OneDrivePersonId, PersonId) SELECT OneDrivePersonId, @targetId FROM People WHERE Id = @sourceId AND OneDrivePersonId IS NOT NULL",
             ids, tx);
         db.Execute("UPDATE PersonAliases SET PersonId = @targetId WHERE PersonId = @sourceId", ids, tx);
+        // Faces said not to be either of them stay off the one they become, and who a face was said to be follows them.
+        db.Execute("UPDATE OR IGNORE FaceRejections SET PersonId = @targetId WHERE PersonId = @sourceId", ids, tx);
+        db.Execute("UPDATE FaceRejections SET ActualPersonId = @targetId WHERE ActualPersonId = @sourceId", ids, tx);
         db.Execute(
             """
             INSERT OR IGNORE INTO MediaFaces (MediaId, PersonId, BoxX, BoxY, BoxW, BoxH, OneDriveFaceId)
-            SELECT MediaId, @targetId, BoxX, BoxY, BoxW, BoxH, OneDriveFaceId FROM MediaFaces WHERE PersonId = @sourceId
+            SELECT MediaId, @targetId, BoxX, BoxY, BoxW, BoxH, OneDriveFaceId FROM MediaFaces f WHERE PersonId = @sourceId
+              AND NOT EXISTS (SELECT 1 FROM FaceRejections r WHERE r.MediaId = f.MediaId AND r.PersonId = @targetId
+                              AND (r.OneDriveFaceId IS NULL OR r.OneDriveFaceId IS f.OneDriveFaceId))
             """, ids, tx);
         db.Execute(
             """

@@ -183,6 +183,11 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
             .SelectMany(chunk => db.Query<StoredFace>(
                 "SELECT MediaId, PersonId, BoxX, BoxY, BoxW, BoxH, OneDriveFaceId FROM MediaFaces WHERE MediaId IN @chunk", new { chunk }, tx))
             .ToLookup(f => f.MediaId);
+        // Faces taken off someone by hand ("not this person"): OneDrive may list them as before for a while, or for good.
+        var rejected = photos.Select(p => p.MediaId).Chunk(500)
+            .SelectMany(chunk => db.Query<(long MediaId, long PersonId, string? FaceId, long? Actual)>(
+                "SELECT MediaId, PersonId, OneDriveFaceId, ActualPersonId FROM FaceRejections WHERE MediaId IN @chunk", new { chunk }, tx))
+            .ToDictionary(r => (r.MediaId, r.PersonId));
         var stored = 0;
         var touched = new List<long>();
         foreach (var (mediaId, photo) in photos)
@@ -195,6 +200,11 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
             foreach (var face in photo.Faces.OrderByDescending(f => f.Box.Area))
             {
                 var personId = Resolve(db, tx, face.PersonId, byId, persons);
+                if (rejected.TryGetValue((mediaId, personId), out var not) && (not.FaceId is null || not.FaceId == face.FaceId))
+                {
+                    if (not.Actual is not { } actual) continue; // not them, and nobody else named
+                    personId = actual;                           // said to be someone else
+                }
                 faces.TryAdd(personId, new StoredFace(mediaId, personId, face.Box.X, face.Box.Y, face.Box.Width, face.Box.Height, face.FaceId));
             }
             stored += faces.Count;
@@ -323,7 +333,9 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
                     OneDriveCoverItemId = @RepresentativeItemId
                 WHERE OneDrivePersonId = @Id
                 """, person, tx);
-        db.Execute("DELETE FROM People WHERE Id NOT IN (SELECT PersonId FROM MediaFaces) AND (Name IS NULL OR NameFromOneDrive = 1)", transaction: tx);
+        // Someone left with no photos goes, unless a face was taken off them by hand: they're kept, so it stays off (and can go back).
+        db.Execute("DELETE FROM People WHERE Id NOT IN (SELECT PersonId FROM MediaFaces) AND Id NOT IN (SELECT PersonId FROM FaceRejections) " +
+                   "AND (Name IS NULL OR NameFromOneDrive = 1)", transaction: tx);
         // Only the photos of people whose name changed are searched for differently (people taken out had none).
         var renamed = db.Query<(long Id, string? Name)>("SELECT Id, Name FROM People", transaction: tx)
             .Where(p => !names.TryGetValue(p.Id, out var was) || was != p.Name).Select(p => p.Id).ToList();

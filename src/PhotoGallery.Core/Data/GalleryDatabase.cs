@@ -492,6 +492,22 @@ public sealed class GalleryDatabase
         """
         ALTER TABLE People ADD COLUMN Later INTEGER;
         """,
+        // v31: "not this person" (PeopleRepository.NotThisPerson): a face taken off someone by hand, as it was, so
+        // OneDrive listing it again doesn't put it back and it can be undone. ActualPersonId: who it is instead, when
+        // said. PeopleChanges carries the photo and face for the two face changes sent to OneDrive.
+        """
+        CREATE TABLE FaceRejections (
+            MediaId        INTEGER NOT NULL REFERENCES Media(Id) ON DELETE CASCADE,
+            PersonId       INTEGER NOT NULL REFERENCES People(Id) ON DELETE CASCADE,
+            OneDriveFaceId TEXT,
+            BoxX REAL, BoxY REAL, BoxW REAL, BoxH REAL,
+            ActualPersonId INTEGER REFERENCES People(Id) ON DELETE SET NULL,
+            At             INTEGER NOT NULL,
+            PRIMARY KEY (MediaId, PersonId)
+        ) WITHOUT ROWID;
+        ALTER TABLE PeopleChanges ADD COLUMN ItemId TEXT;
+        ALTER TABLE PeopleChanges ADD COLUMN FaceId TEXT;
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

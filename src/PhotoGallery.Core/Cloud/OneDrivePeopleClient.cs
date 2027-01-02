@@ -182,6 +182,27 @@ public sealed class OneDrivePeopleClient(IOneDriveWebToken token, HttpMessageHan
         return ParsePerson(json.RootElement);
     }
 
+    /// <summary>
+    /// Takes a face off a person in OneDrive, as "not this person" on its People page does
+    /// (<c>DELETE recognizedEntities/{person}/detectedEntities/{face}/$ref</c>).
+    /// </summary>
+    public async Task RemoveFaceAsync(string driveId, string personId, string faceId, CancellationToken ct = default)
+    {
+        using var _ = await SendAsync(HttpMethod.Delete,
+            $"{ApiRoot}/drives/{driveId}/recognizedEntities/{Uri.EscapeDataString(personId)}/detectedEntities/{Uri.EscapeDataString(faceId)}/$ref", null, ct);
+    }
+
+    /// <summary>
+    /// Says whose a face in a photo is in OneDrive, as naming a face on its website does
+    /// (<c>PATCH items/{photo}/detectedEntities/{face}</c>, bound to the person).
+    /// </summary>
+    public async Task AssignFaceAsync(string driveId, string itemId, string faceId, string personId, CancellationToken ct = default)
+    {
+        using var _ = await SendAsync(HttpMethod.Patch,
+            $"{ApiRoot}/drives/{driveId}/items/{Uri.EscapeDataString(itemId)}/detectedEntities/{Uri.EscapeDataString(faceId)}",
+            new Dictionary<string, string> { ["recognizedEntity@odata.bind"] = $"/drives/{driveId}/recognizedEntities/{personId}" }, ct);
+    }
+
     private static string EntityUrl(string driveId, string personId) =>
         $"{ApiRoot}/drives/{driveId}/recognizedEntities/{Uri.EscapeDataString(personId)}?expand={Uri.EscapeDataString("identity/user/thumbnails")}";
 

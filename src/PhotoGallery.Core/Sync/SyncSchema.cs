@@ -47,6 +47,7 @@ public static class SyncSchema
         ("MediaTags", [], null, []),
         ("People", [], null, []),
         ("MediaFaces", [], null, []),
+        ("FaceRejections", [], null, []),
         ("PersonAliases", [], null, []),
         ("Albums", [], null, []),
         ("AlbumMedia", [], null, []),

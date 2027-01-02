@@ -527,6 +527,68 @@ public sealed class OneDrivePeopleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_photo_said_not_to_be_of_someone_stays_off_them_and_OneDrive_is_told()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var a = AddPhoto(@"D:\OneDrive\Pictures\a.jpg");
+        var b = AddPhoto(@"D:\OneDrive\Pictures\b.jpg");
+        var server = new Server(url => url switch
+        {
+            _ when url.EndsWith("/drive?select=id") => """{"id":"D"}""",
+            _ when url.Contains("recognizedEntities") => Page(null, Person("big", "Megan"), Person("small", null)),
+            _ when url.Contains("items/root/items") => Page(null,
+                Photo("D!a", "Pictures", "a.jpg", "ea", Face("fa", "big", 0, 0, 100, 100)),
+                Photo("D!b", "Pictures", "b.jpg", "eb", Face("fb", "small", 0, 0, 100, 100))),
+            _ => null,
+        });
+        await Sync(server).RunAsync(fullScan: true, ct: ct);
+        long Id(string guid) { using var db = _database.Open(); return db.ExecuteScalar<long>("SELECT Id FROM People WHERE OneDrivePersonId = @guid", new { guid }); }
+        List<(long MediaId, long PersonId)> Faces() { using var db = _database.Open(); return db.Query<(long, long)>("SELECT MediaId, PersonId FROM MediaFaces ORDER BY MediaId").AsList(); }
+        var (megan, small) = (Id("big"), Id("small"));
+        var queued = 0;
+        _people.ChangesQueued += () => queued++;
+
+        // a.jpg isn't Megan; b.jpg isn't that unnamed person: it's Megan.
+        Assert.Equal(1, _people.NotThisPerson(megan, [a]));
+        Assert.Equal(1, _people.NotThisPerson(small, [b], megan));
+        Assert.Equal(0, _people.NotThisPerson(megan, [a])); // already said
+        Assert.Equal([(b, megan)], Faces());
+        Assert.Equal(2, queued);
+        var not = Assert.Single(_people.GetRejectedIn(b));
+        Assert.Equal((small, megan, "Megan"), (not.PersonId, not.ActualPersonId, not.ActualName));
+
+        // OneDrive lists both faces as before: neither comes back, and Megan keeps the one said to be hers.
+        await Sync(server).RunAsync(fullScan: true, ct: ct);
+        Assert.Equal([(b, megan)], Faces());
+
+        // Sent as OneDrive's own People page sends them.
+        var writes = new Writes((_, _) => (HttpStatusCode.NoContent, ""));
+        Assert.Equal(new PeopleSendResult(2, 0, 0), await Writer(writes).SendAsync(ct));
+        Assert.Equal((HttpMethod.Delete, $"{Api}/drives/D/recognizedEntities/big/detectedEntities/fa/$ref"), (writes.Requests[^2].Method, writes.Requests[^2].Url));
+        Assert.Equal((HttpMethod.Patch, $"{Api}/drives/D/items/D!a/detectedEntities/fb".Replace("D!a", "D!b")), (writes.Requests[^1].Method, writes.Requests[^1].Url));
+        Assert.Equal("""{"recognizedEntity@odata.bind":"/drives/D/recognizedEntities/big"}""", writes.Requests[^1].Body);
+
+        // Taken back: each face is where it was, and OneDrive is told whose they are again.
+        Assert.True(_people.ItIsThem(a, megan));
+        Assert.True(_people.ItIsThem(b, small));
+        Assert.False(_people.ItIsThem(b, small));
+        Assert.Equal([(a, megan), (b, small)], Faces());
+        Assert.Empty(_people.GetRejectedIn(b));
+        var back = new Writes((_, _) => (HttpStatusCode.OK, "{}"));
+        Assert.Equal(new PeopleSendResult(2, 0, 0), await Writer(back).SendAsync(ct));
+        Assert.Equal("""{"recognizedEntity@odata.bind":"/drives/D/recognizedEntities/small"}""", back.Requests[^1].Body);
+        await Sync(server).RunAsync(fullScan: true, ct: ct);
+        Assert.Equal([(a, megan), (b, small)], Faces());
+
+        // Someone joined to Megan doesn't bring back a face said not to be hers.
+        Assert.Equal(1, _people.NotThisPerson(megan, [a]));
+        using (var db = _database.Open())
+            db.Execute("INSERT INTO MediaFaces (MediaId, PersonId, OneDriveFaceId) VALUES (@a, @small, 'fa')", new { a, small });
+        _people.Merge(small, megan);
+        Assert.Equal([(b, megan)], Faces());
+    }
+
+    [Fact]
     public async Task Changes_wait_while_OneDrive_is_busy_and_ones_it_refuses_are_set_aside()
     {
         var (megan, small, other) = await ThreePeopleAsync();
