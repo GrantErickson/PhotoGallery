@@ -27,8 +27,12 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
 {
     private const int BatchSize = 500;
 
-    /// <summary>Bump when metadata extraction rules change; every file is then re-read once (3: clocks' time zones).</summary>
-    public const int MetadataVersion = 3;
+    /// <summary>
+    /// Bump when metadata extraction rules change; the files they change are then re-read once (3: clocks' time
+    /// zones, every file; 4: a HEIC's size as it's shown, HEICs only).
+    /// </summary>
+    public const int MetadataVersion = 4;
+    private const int RereadsEveryFile = 3;
     private const string MetadataVersionKey = "MetadataVersion";
 
     /// <summary>
@@ -59,8 +63,9 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
         var existing = media.GetIndexState();
         var removedElsewhere = shared ? Sync.RemovedElsewhere.Recent(database) : [];
         // Only older: a copy of the app from before a bump (one installed, another being worked on) leaves it be.
-        var rereadAll = !(int.TryParse(media.GetSyncValue(MetadataVersionKey), System.Globalization.CultureInfo.InvariantCulture, out var stored)
-                          && stored >= MetadataVersion);
+        if (!int.TryParse(media.GetSyncValue(MetadataVersionKey), System.Globalization.CultureInfo.InvariantCulture, out var stored)) stored = 0;
+        var rereadAll = stored < RereadsEveryFile;
+        var rereadHeics = stored < MetadataVersion;
         var rereadUndated = !(int.TryParse(media.GetSyncValue(UndatedVersionKey), System.Globalization.CultureInfo.InvariantCulture, out stored)
                               && stored >= UndatedVersion);
         var seen = new HashSet<long>();
@@ -100,7 +105,9 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
                     // A placeholder that has since been downloaded gets its real metadata read now.
                     var nowLocal = known.OnlineOnly && !file.OnlineOnly;
                     var undated = rereadUndated && (known.DateSource == DateSource.FileModified || known.DateSource.IsEstimate());
-                    if (!rereadAll && !fileChanged && !nowLocal && !undated) continue;
+                    var reread = rereadAll || rereadHeics && Path.GetExtension(file.Path) is var ext
+                        && (ext.Equals(".heic", StringComparison.OrdinalIgnoreCase) || ext.Equals(".heif", StringComparison.OrdinalIgnoreCase));
+                    if (!reread && !fileChanged && !nowLocal && !undated) continue;
                     // A video at the same size is the same video, its thumbnail too (MediaRepository.SameFile).
                     var bytesChanged = known.FileSize != file.Size || (known.FileModified != file.Modified && file.Kind != MediaKind.Video);
                     work.Add((file.Path, root, file, false, bytesChanged));
@@ -192,7 +199,7 @@ public sealed class LibraryIndexer(GalleryDatabase database, MediaRepository med
         }
         if (work.Count > 0 || missing.Count > 0)
             media.RecomputeMotion();
-        if (rereadAll && scannedRoots.Count > 0)
+        if ((rereadAll || rereadHeics) && scannedRoots.Count > 0)
             media.SetSyncValue(MetadataVersionKey, MetadataVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));
         if (rereadUndated && scannedRoots.Count > 0)
             media.SetSyncValue(UndatedVersionKey, UndatedVersion.ToString(System.Globalization.CultureInfo.InvariantCulture));

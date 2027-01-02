@@ -278,6 +278,62 @@ public sealed class DateWriteTests : IDisposable
         return [.. ftyp, .. Box("meta", U32(0), Box("hdlr", Bytes(24)), iinf, Iloc(at)), .. Box("mdat", item)];
     }
 
+    /// <summary>A HEIC whose EXIF says 4032 x 3024, and whose picture is the size (and turn) given.</summary>
+    private static byte[] HeicPicture(uint width, uint height, byte quarterTurns = 0)
+    {
+        // TIFF: IFD0 (the Exif pointer) at 8, the Exif IFD (ExifImageWidth, ExifImageHeight) at 26.
+        byte[] tiff = [.. "II*\0"u8, 8, 0, 0, 0,
+            1, 0, 0x69, 0x87, 4, 0, 1, 0, 0, 0, 26, 0, 0, 0, 0, 0, 0, 0,
+            2, 0, 0x02, 0xA0, 4, 0, 1, 0, 0, 0, 0xC0, 0x0F, 0, 0, 0x03, 0xA0, 4, 0, 1, 0, 0, 0, 0xD0, 0x0B, 0, 0, 0, 0, 0, 0];
+        byte[] item = [0, 0, 0, 6, .. "Exif\0\0"u8.ToArray(), .. tiff];
+        var iinf = Box("iinf", [0, 0, 0, 0, 0, 2],
+            Box("infe", [2, 0, 0, 0, 0, 1, 0, 0, .. "Exif"u8.ToArray(), 0]),
+            Box("infe", [2, 0, 0, 0, 0, 2, 0, 0, .. "hvc1"u8.ToArray(), 0]));
+        var pitm = Box("pitm", [0, 0, 0, 0, 0, 2]); // the picture is item 2
+        var ipco = Box("ipco", Box("ispe", U32(0), U32(width), U32(height)), Box("irot", [quarterTurns]));
+        var ipma = Box("ipma", [0, 0, 0, 0, 0, 0, 0, 1, 0, 2, 2, 1, 2]); // item 2 has properties 1 and 2
+        var iprp = Box("iprp", ipco, ipma);
+        byte[] ftyp = Box("ftyp", "heic"u8.ToArray(), U32(0), "mif1heic"u8.ToArray());
+        byte[] Iloc(uint at) => Box("iloc", [0, 0, 0, 0, 0x44, 0x00, 0, 1, 0, 1, 0, 0, 0, 1, .. U32(at), .. U32((uint)item.Length)]);
+        byte[] Meta(uint at) => Box("meta", U32(0), Box("hdlr", Bytes(24)), pitm, iinf, Iloc(at), iprp);
+        return [.. ftyp, .. Meta((uint)(ftyp.Length + Meta(0).Length + 8)), .. Box("mdat", item)];
+    }
+
+    [Fact]
+    public void A_heics_size_is_its_pictures_not_what_the_camera_first_took()
+    {
+        // Cropped on the phone: the EXIF still says 4032 x 3024.
+        var cropped = ReadPhoto(HeicPicture(624, 832), "cropped.heic");
+        Assert.Equal((624, 832), (cropped.Width, cropped.Height));
+        // Turned a quarter: shown on its side.
+        var turned = ReadPhoto(HeicPicture(4032, 2268, quarterTurns: 3), "turned.heic");
+        Assert.Equal((2268, 4032), (turned.Width, turned.Height));
+    }
+
+    [Fact]
+    public async Task Heics_read_by_the_old_rule_are_read_again_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var heic = Index(MakePhoto(@"2022\cropped.heic", HeicPicture(624, 832)));
+        var png = Index(MakePhoto(@"2022\screen.png", Png()));
+        using (var db = _database.Open())
+            db.Execute("UPDATE Media SET Width = 4032, Height = 3024"); // as the old rule (and nothing, for the PNG) left them
+        var indexer = new LibraryIndexer(_database, _media);
+
+        _media.SetSyncValue("MetadataVersion", "3");
+        _media.SetSyncValue("UndatedVersion", "99"); // so the undated PNG isn't read again for that
+        await indexer.RunAsync([_library], ct: ct);
+
+        Assert.Equal((624, 832), _media.GetSize(heic.Id));
+        Assert.Equal((4032, 3024), _media.GetSize(png.Id)); // not a HEIC: not read again
+        Assert.Equal(LibraryIndexer.MetadataVersion.ToString(CultureInfo.InvariantCulture), _media.GetSyncValue("MetadataVersion"));
+
+        using (var db = _database.Open())
+            db.Execute("UPDATE Media SET Width = 4032, Height = 3024");
+        await indexer.RunAsync([_library], ct: ct);
+        Assert.Equal((4032, 3024), _media.GetSize(heic.Id)); // once
+    }
+
     [Fact]
     public void A_heics_date_is_changed_where_it_is()
     {

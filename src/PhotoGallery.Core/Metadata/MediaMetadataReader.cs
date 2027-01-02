@@ -2,6 +2,7 @@ using System.Globalization;
 using MetadataExtractor;
 using MetadataExtractor.Formats.Exif;
 using MetadataExtractor.Formats.Exif.Makernotes;
+using MetadataExtractor.Formats.Heif;
 using PhotoGallery.Core.Media;
 
 namespace PhotoGallery.Core.Metadata;
@@ -144,9 +145,14 @@ public static class MediaMetadataReader
             if (ifd0.TryGetInt32(ExifDirectoryBase.TagOrientation, out var orientation)) result.Orientation = orientation;
         }
 
-        (result.Width, result.Height) = FindDimensions(directories, sub);
-        // EXIF orientations 5-8 are rotated 90/270 degrees; store display dimensions.
-        if (result.Orientation is >= 5 and <= 8) (result.Width, result.Height) = (result.Height, result.Width);
+        if (HeicPicture(directories) is var (heicWidth, heicHeight))
+            (result.Width, result.Height) = (heicWidth, heicHeight);
+        else
+        {
+            (result.Width, result.Height) = FindDimensions(directories, sub);
+            // EXIF orientations 5-8 are rotated 90/270 degrees; store display dimensions.
+            if (result.Orientation is >= 5 and <= 8) (result.Width, result.Height) = (result.Height, result.Width);
+        }
 
         var gps = directories.OfType<GpsDirectory>().FirstOrDefault()?.GetGeoLocation();
         if (gps is { IsZero: false } g && !double.IsNaN(g.Latitude))
@@ -158,6 +164,20 @@ public static class MediaMetadataReader
         var ext = Path.GetExtension(path).ToLowerInvariant();
         if (ext is ".jpg" or ".jpeg" or ".heic" && MotionPhotoLocator.Locate(stream) is var (offset, length))
             (result.MotionOffset, result.MotionLength) = (offset, length);
+    }
+
+    /// <summary>
+    /// A HEIC's picture as it's shown: the size of its main picture, turned as the file says. Its EXIF keeps the
+    /// size the camera took even after the phone crops it (a 16:9 shot, an edit), so it isn't asked.
+    /// </summary>
+    private static (int Width, int Height)? HeicPicture(IReadOnlyList<MetadataExtractor.Directory> directories)
+    {
+        var main = directories.OfType<HeicImagePropertiesDirectory>().FirstOrDefault(d =>
+            d.TryGetInt32(HeicImagePropertiesDirectory.TagImageWidth, out var w) && w > 0 &&
+            d.TryGetInt32(HeicImagePropertiesDirectory.TagImageHeight, out var h) && h > 0);
+        if (main is null) return null;
+        var (width, height) = (main.GetInt32(HeicImagePropertiesDirectory.TagImageWidth), main.GetInt32(HeicImagePropertiesDirectory.TagImageHeight));
+        return main.TryGetInt32(HeicImagePropertiesDirectory.TagRotation, out var turned) && turned is 90 or 270 ? (height, width) : (width, height);
     }
 
     private static (int, int) FindDimensions(IReadOnlyList<MetadataExtractor.Directory> directories, ExifSubIfdDirectory? sub)
