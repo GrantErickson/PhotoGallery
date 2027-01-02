@@ -35,7 +35,7 @@
         <GridView x:Name="Faces" Grid.Row="2" SelectionMode="None" IsItemClickEnabled="True" ItemClick="OnFaceClick">
             <GridView.ItemTemplate>
                 <DataTemplate x:DataType="pages:FaceSampleTile">
-                    <StackPanel Width="176" Spacing="4" Margin="4" ToolTipService.ToolTip="Open the photo">
+                    <StackPanel Width="176" Spacing="4" Margin="4" ToolTipService.ToolTip="Open the photo. Right-click if this one isn't them." RightTapped="OnFaceRightTapped">
                         <Grid Width="176" Height="176" CornerRadius="8" Background="{ThemeResource ControlAltFillColorSecondaryBrush}">
                             <Image Source="{x:Bind Image, Mode=OneWay}" Stretch="UniformToFill" />
                             <FontIcon Glyph="&#xE77B;" FontSize="40" Visibility="{x:Bind NoImage, Mode=OneWay}"

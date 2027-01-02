@@ -283,6 +283,7 @@ public sealed partial class ViewerControl : UserControl
         var faces = _current is null ? [] : S.People.GetFacesIn(_current.Id);
         PeopleList.ItemsSource = faces;
         PeoplePanel.Visibility = faces.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        ShowRejected();
         // Boxes are fractions of the photo as shot: they only line up when the picture shown isn't rotated or cropped.
         var edits = _current is null ? null : S.Edits.Get(_current.Id);
         _faces = _current is { Kind: not MediaKind.Video } && edits is null or { Rotation: 0, FlipHorizontal: false, Crop: null }
@@ -294,6 +295,44 @@ public sealed partial class ViewerControl : UserControl
     private void OnShowMoment(object sender, RoutedEventArgs e)
     {
         if (_current is { } item) App.MainWindow.ShowMoment(item.Id);
+    }
+
+    /// <summary>Right-click on a name: this isn't them (or it's someone else).</summary>
+    private void OnPersonRightTapped(object sender, RightTappedRoutedEventArgs e)
+    {
+        if (((FrameworkElement)sender).Tag is not FaceRow face || _current is not { } item) return;
+        var menu = new MenuFlyout();
+        NotThisPerson.AddMenuItems(menu.Items, XamlRoot, face.PersonId, () => [item.Id], RefreshTags);
+        menu.ShowAt((FrameworkElement)sender, e.GetPosition((UIElement)sender));
+        e.Handled = true;
+    }
+
+    /// <summary>Under People: who was said not to be in this photo, each with "It is them after all".</summary>
+    private void ShowRejected()
+    {
+        RejectedPanel.Children.Clear();
+        var rejected = _current is null ? [] : S.People.GetRejectedIn(_current.Id);
+        RejectedPanel.Visibility = rejected.Count > 0 ? Visibility.Visible : Visibility.Collapsed;
+        foreach (var not in rejected)
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 6 };
+            row.Children.Add(new TextBlock
+            {
+                Text = not.ActualPersonId is null ? $"Not {not.DisplayName}" : $"Not {not.DisplayName}: {not.ActualName ?? "someone else"}",
+                VerticalAlignment = VerticalAlignment.Center,
+                Style = Application.Current.Resources["CaptionTextBlockStyle"] as Style,
+                Foreground = Application.Current.Resources["TextFillColorSecondaryBrush"] as Microsoft.UI.Xaml.Media.Brush,
+            });
+            var undo = new HyperlinkButton { Content = "It is them after all", Padding = new Thickness(0), FontSize = 12 };
+            var (mediaId, personId, name) = (not.MediaId, not.PersonId, not.DisplayName);
+            undo.Click += (_, _) =>
+            {
+                if (S.People.ItIsThem(mediaId, personId)) App.MainWindow.ShowStatus($"Back with {name}.");
+                RefreshTags();
+            };
+            row.Children.Add(undo);
+            RejectedPanel.Children.Add(row);
+        }
     }
 
     private void OnPersonClick(object sender, RoutedEventArgs e)

@@ -150,6 +150,12 @@
                     </AppBarButton.Flyout>
                 </AppBarButton>
                 <AppBarButton x:Name="RemoveFromAlbumButton" Icon="Remove" Label="Remove from album" Click="OnRemoveFromAlbum" Visibility="Collapsed" />
+                <AppBarButton x:Name="NotPersonButton" Icon="BlockContact" Label="Not this person" Visibility="Collapsed" AllowFocusOnInteraction="True"
+                              ToolTipService.ToolTip="The selected photos aren't of this person: take them off, or say who it really is. Sent to OneDrive too.">
+                    <AppBarButton.Flyout>
+                        <MenuFlyout x:Name="NotPersonMenu" Opening="OnNotPersonMenuOpening" />
+                    </AppBarButton.Flyout>
+                </AppBarButton>
                 <!-- AllowFocusOnInteraction: a command bar's buttons don't take focus, and without it neither can the box in the flyout. -->
                 <AppBarButton Icon="Tag" Label="Tag" AllowFocusOnInteraction="True">
                     <AppBarButton.Flyout>

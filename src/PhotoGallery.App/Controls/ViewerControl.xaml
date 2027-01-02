@@ -344,11 +344,14 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="data:FaceRow">
                                 <HyperlinkButton Content="{x:Bind DisplayName}" Padding="0" Margin="0,0,0,2" Click="OnPersonClick" Tag="{x:Bind}"
+                                                 RightTapped="OnPersonRightTapped" ToolTipService.ToolTip="Their photos. Right-click if this isn't them."
                                                  PointerEntered="OnPersonPointerEntered" PointerExited="OnPersonPointerExited" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>
                     </ItemsControl>
                 </StackPanel>
+                <!-- Faces taken off people in this photo by hand ("not this person"), each with a way back. -->
+                <StackPanel x:Name="RejectedPanel" Spacing="2" Visibility="Collapsed" />
 
                 <StackPanel Spacing="6">
                     <TextBlock Text="Tags" Style="{StaticResource CaptionTextBlockStyle}" Foreground="{ThemeResource TextFillColorSecondaryBrush}" />

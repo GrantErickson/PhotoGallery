@@ -181,6 +181,21 @@ public sealed partial class WhoPage : Page
         });
     }
 
+    /// <summary>Right-click on one of the faces: it isn't this person (so a name given next doesn't go to it).</summary>
+    private void OnFaceRightTapped(object sender, Microsoft.UI.Xaml.Input.RightTappedRoutedEventArgs e)
+    {
+        if ((sender as FrameworkElement)?.DataContext is not FaceSampleTile tile || _current is not { } person) return;
+        var menu = new MenuFlyout();
+        NotThisPerson.AddMenuItems(menu.Items, XamlRoot, person.Id, () => [tile.Sample.MediaId], () =>
+        {
+            if (Faces.ItemsSource is List<FaceSampleTile> tiles) Faces.ItemsSource = tiles.Where(t => t != tile).ToList();
+            var left = S.People.Get(person.Id)?.Count ?? 0;
+            AllPhotosLink.Content = left == 1 ? "See the photo" : $"See all {left:N0} photos";
+        });
+        menu.ShowAt((FrameworkElement)sender, e.GetPosition((UIElement)sender));
+        e.Handled = true;
+    }
+
     private void OnFaceClick(object sender, ItemClickEventArgs e)
     {
         if (e.ClickedItem is not FaceSampleTile tile || Faces.ItemsSource is not List<FaceSampleTile> tiles) return;
