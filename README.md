@@ -173,8 +173,8 @@ works out live in its own database.
   named to join them. Names and joins go back to OneDrive too, the way OneDrive's own People page sends them: right
   away, or when OneDrive is connected again (Settings shows anything waiting or refused). Or set someone aside, which
   isn't sent to OneDrive:
-  - **Set aside**: out of Who's this? and People, with no name kept. They come back to Who's this? once they're in a
-    photo taken after the day you set them aside;
+  - **Set aside**: out of Who's this? and People, with no name kept. They stay out, even when they're in new
+    photos, until you right-click them under People › Show › Set aside and look at them again;
   - **Not someone I know**: left out of People.
 
   People › Show has both, to change your mind, and **Not named yet**: everyone still without a name, to scan at a

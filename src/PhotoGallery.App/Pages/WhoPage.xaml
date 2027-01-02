@@ -70,7 +70,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
             <StackPanel Orientation="Horizontal" Spacing="8">
-                <Button Click="OnLater" AutomationProperties.Name="Set aside" ToolTipService.ToolTip="Takes them off this list, with no name kept. They come back here once they're in a photo taken after today; People › Show › Set aside has them meanwhile. Not sent to OneDrive.">
+                <Button Click="OnLater" AutomationProperties.Name="Set aside" ToolTipService.ToolTip="Takes them off this list, with no name kept. They stay off it, even when they're in new photos, until you look at them again from People › Show › Set aside. Not sent to OneDrive.">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <FontIcon Glyph="&#xE823;" FontSize="14" />
                         <TextBlock Text="Set aside" />

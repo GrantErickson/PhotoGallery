@@ -13,11 +13,11 @@ public sealed class PersonRow
     /// <summary>Set aside for good (once "Known, but don't tag"): left out of reviewing until named or looked at again. Not sent to OneDrive.</summary>
     public bool NotTagged { get; init; }
     /// <summary>
-    /// Set aside for later, with no name, and not in a photo taken since: left out of reviewing until they are (someone
-    /// seen again), or until looked at again from People. Not sent to OneDrive.
+    /// Set aside, with no name: left out of reviewing until looked at again from People, however many new photos
+    /// they're in. Not sent to OneDrive.
     /// </summary>
     public bool Later { get; init; }
-    /// <summary>When they were last set aside for later (as photos' dates are kept), also once they're back in reviewing.</summary>
+    /// <summary>When they were set aside (as photos' dates are kept).</summary>
     public long? LaterSince { get; init; }
     /// <summary>Ordered by recent photos (<see cref="PeopleRepository.GetToReview"/>, <see cref="PeopleRepository.GetPeople"/>): how many were taken since then.</summary>
     public long Recent { get; init; }
@@ -78,12 +78,10 @@ public sealed class PeopleRepository(GalleryDatabase database)
     public event Action? ChangesQueued;
 
     /// <summary>
-    /// In SQL, for People as p: set aside for later, still unnamed, and not in a photo taken since. (Once they are,
-    /// they're someone met again: back in reviewing.)
+    /// In SQL, for People as p: set aside, and still unnamed. New photos of them don't bring them back to reviewing:
+    /// only looking at them again from People does.
     /// </summary>
-    private const string WaitingLater =
-        "(p.Later IS NOT NULL AND p.Name IS NULL AND NOT EXISTS (SELECT 1 FROM MediaFaces lf JOIN Media lm ON lm.Id = lf.MediaId " +
-        "WHERE lf.PersonId = p.Id AND lm.DateTaken > p.Later))";
+    private const string WaitingLater = "(p.Later IS NOT NULL AND p.Name IS NULL)";
 
     /// <summary>A time as photos' dates are kept: Unix seconds of the local time.</summary>
     public static long LocalSeconds(DateTime local) => (long)(DateTime.SpecifyKind(local, DateTimeKind.Unspecified) - DateTime.UnixEpoch).TotalSeconds;
@@ -245,9 +243,9 @@ public sealed class PeopleRepository(GalleryDatabase database)
     }
 
     /// <summary>
-    /// Sets someone aside for later, with no name (or, with <paramref name="later"/> false, back to be looked at now):
-    /// out of reviewing and of People until they're in a photo taken after <paramref name="now"/> (the local time;
-    /// now when null). For people who may be met again, and needn't be known here if they aren't. Not sent to OneDrive.
+    /// Sets someone aside, with no name (or, with <paramref name="later"/> false, back to be looked at now): out of
+    /// reviewing and of People until then, set aside at <paramref name="now"/> (the local time; now when null). For
+    /// people who may be met again, and needn't be known here if they aren't. Not sent to OneDrive.
     /// </summary>
     public void SetLater(long personId, bool later, DateTime? now = null)
     {

@@ -190,7 +190,7 @@ public sealed partial class PeoplePage : Page
             : ShowBox.SelectedIndex switch
             {
                 1 => $"{(visible.Count == 1 ? "1 person" : $"{visible.Count:N0} people")} nobody has named yet. Right-click to name, join or set aside; Who's this? goes through them one at a time.",
-                2 => $"{(visible.Count == 1 ? "1 person" : $"{visible.Count:N0} people")} set aside, with no name. Someone set aside comes back to Who's this? once they're in a photo taken after that. Right-click to name one, or to look at one again now.",
+                2 => $"{(visible.Count == 1 ? "1 person" : $"{visible.Count:N0} people")} set aside, with no name. They stay out of Who's this?, even when they're in new photos. Right-click to name one, or to look at one again in Who's this?.",
                 3 => $"{visible.Count:N0} people you don't know. Right-click to show them again.",
                 _ => $"{visible.Count:N0} people recognised by OneDrive, with the names given there or here. Right-click to name, join or set aside; names and joins go to OneDrive too.",
             };
@@ -251,7 +251,7 @@ public sealed partial class PeoplePage : Page
             };
             later.Click += async (_, _) =>
             {
-                App.Services.People.SetLater(tile.Row.Id, !aside); // no name; back in Who's this? once they're in a newer photo
+                App.Services.People.SetLater(tile.Row.Id, !aside); // no name; back in Who's this? only when asked here
                 if (aside) App.Services.People.SetNotTagged(tile.Row.Id, false);
                 await LoadAsync();
             };

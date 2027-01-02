@@ -43,7 +43,7 @@ public sealed class FaceSampleTile(FaceSample sample) : Observable
 /// <summary>
 /// Goes through the people OneDrive found but nobody named, most photos first (of all time, or of those taken lately):
 /// name them (here and in OneDrive), join them to someone already named (here and in OneDrive), or set them aside: for
-/// later (no name; back here once they're in a newer photo), as known but not worth tagging, or as not someone you know.
+/// later (no name; back here only when looked at again from People), as known but not worth tagging, or as not someone you know.
 /// Setting aside isn't sent to OneDrive, and People has them to change your mind.
 /// </summary>
 public sealed partial class WhoPage : Page
@@ -156,8 +156,6 @@ public sealed partial class WhoPage : Page
                 var period = OrderBox.SelectedIndex == 1 ? "year" : "3 months";
                 about.Add(_queue[index].Recent is > 0 and var recent ? $"{recent:N0} in the last {period}" : $"none in the last {period}");
             }
-            if (person is { Later: false, LaterSince: { } aside })
-                about.Add($"set aside in {DateTime.UnixEpoch.AddSeconds(aside).ToString("MMM yyyy", CultureInfo.CurrentCulture)}, and in photos since");
             AboutText.Text = string.Join(" · ", about);
             var tiles = samples.Select(s => new FaceSampleTile(s)).ToList();
             Faces.ItemsSource = tiles;
@@ -276,7 +274,7 @@ public sealed partial class WhoPage : Page
     private void OnLater(object sender, RoutedEventArgs e)
     {
         if (_current is not { } person) return;
-        S.People.SetLater(person.Id, true); // no name; back here once they're in a photo taken after now
+        S.People.SetLater(person.Id, true); // no name; back here only when looked at again from People
         Decide(person, "Set aside");
         Go(1);
     }

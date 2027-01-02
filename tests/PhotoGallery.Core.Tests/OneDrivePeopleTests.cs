@@ -583,12 +583,12 @@ public sealed class OneDrivePeopleTests : IDisposable
         Assert.True(_people.GetPeople().Single(p => p.Id == friend).Later);
         Assert.Empty(_people.GetChanges()); // nothing about it goes to OneDrive, and no name is kept
 
-        SeenIn(friend, new DateTime(2026, 6, 5)); // an older photo turning up isn't meeting them again
-        Assert.True(_people.Get(friend)!.Later);
-        SeenIn(friend, new DateTime(2026, 7, 4)); // met again
-        var back = _people.GetToReview().Single(p => p.Id == friend);
-        Assert.Equal((false, PeopleRepository.LocalSeconds(today)), (back.Later, back.LaterSince));
+        SeenIn(friend, new DateTime(2026, 7, 4)); // in a newer photo: still set aside, until looked at again
+        Assert.Equal((true, PeopleRepository.LocalSeconds(today)), (_people.Get(friend)!.Later, _people.Get(friend)!.LaterSince));
+        Assert.Equal([other], _people.GetToReview().Select(p => p.Id));
+        _people.SetLater(friend, false); // looked at again, from People
         Assert.False(_people.Get(friend)!.Later);
+        Assert.Contains(friend, _people.GetToReview().Select(p => p.Id));
 
         _people.SetLater(friend, true, new DateTime(2026, 7, 10)); // not now, again
         Assert.Equal([other], _people.GetToReview().Select(p => p.Id));
