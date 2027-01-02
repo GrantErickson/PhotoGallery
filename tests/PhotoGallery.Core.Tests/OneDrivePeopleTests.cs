@@ -135,6 +135,44 @@ public sealed class OneDrivePeopleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_run_says_whose_faces_changed_so_only_their_pictures_are_made_again()
+    {
+        AddPhoto(@"D:\OneDrive\Pictures\2024\a.jpg");
+        AddPhoto(@"D:\OneDrive\Pictures\2024\b.jpg");
+        var ct = TestContext.Current.CancellationToken;
+        var moved = false;
+        var server = new Server(url => url switch
+        {
+            _ when url.EndsWith("/drive?select=id") => """{"id":"D"}""",
+            _ when url.Contains("recognizedEntities") => Page(null, Person("emily", "Emily", 1), Person("sam", "Sam", 1)),
+            _ when url.Contains("items/root/items") => Page(null,
+                Photo("D!a", "Pictures/2024", "a.jpg", "e1", Face("f-a", "emily", 1000, 1000, 500, 500)),
+                Photo("D!b", "Pictures/2024", "b.jpg", moved ? "e3" : "e2", Face("f-b", "sam", moved ? 2000 : 1000, 1000, 500, 500))),
+            _ => null,
+        });
+        long Id(string name)
+        {
+            using var db = _database.Open();
+            return db.QuerySingle<long>("SELECT Id FROM People WHERE Name = @name", new { name });
+        }
+
+        var first = Sync(server);
+        await first.RunAsync(fullScan: true, ct: ct);
+        Assert.Equal([Id("Emily"), Id("Sam")], first.PeopleChanged.Order());
+
+        var same = Sync(server); // nothing new: everyone's picture stays
+        await same.RunAsync(fullScan: true, ct: ct);
+        Assert.Empty(same.PeopleChanged);
+        Assert.False(same.EveryoneChanged);
+
+        moved = true; // Sam's face is somewhere else in the photo now
+        var after = Sync(server);
+        await after.RunAsync(fullScan: true, ct: ct);
+        Assert.Equal([Id("Sam")], after.PeopleChanged);
+        Assert.False(after.EveryoneChanged);
+    }
+
+    [Fact]
     public async Task Faces_OneDrive_lists_without_the_photos_size_are_placed_by_the_librarys()
     {
         var known = AddPhoto(@"D:\OneDrive\Pictures\2024\known.heic");

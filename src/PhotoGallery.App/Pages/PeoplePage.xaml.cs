@@ -76,6 +76,12 @@ public sealed class PersonTile(PersonRow row) : Observable
         if (_cover is not null || _loading || Row.CoverMediaId is not { } id) return;
         _loading = true;
         var personId = Row.Id;
+        // Made before: shown at once, without asking the library which photo to use.
+        if (App.Services.Faces.TryGetCached(personId, out var made) && made is not null)
+        {
+            Cover = new BitmapImage(new Uri(made)) { DecodePixelWidth = 300 };
+            return;
+        }
         var path = await Task.Run(async () =>
         {
             // Their face as OneDrive found it (or the clearest face among a few photos); otherwise the cover photo's thumbnail.
@@ -133,6 +139,15 @@ public sealed partial class PeoplePage : Page
             await LoadAsync();
             return;
         }
+        await RefreshAsync();
+    }
+
+    /// <summary>
+    /// After a change to someone (set aside, named, joined to another): the same tiles with what the library says
+    /// now, so the faces already shown stay and the list stays where it was scrolled to.
+    /// </summary>
+    private async Task RefreshAsync()
+    {
         var since = RecentSince();
         var rows = await Task.Run(() => App.Services.People.GetPeople(includeHidden: true, since));
         var byId = rows.ToDictionary(r => r.Id);
@@ -181,8 +196,16 @@ public sealed partial class PeoplePage : Page
         var includeFew = FewBox.IsChecked == true || ShowBox.SelectedIndex > 1;
         var visible = _all.Where(p => Shown(p.Row) && (includeFew || p.Row.Count > 1 || p.Row.Name is not null) &&
                                       (text.Length == 0 || p.Name.Contains(text, StringComparison.CurrentCultureIgnoreCase))).ToList();
-        // Unchanged (names updated in place): keep the list, and with it the scroll position.
-        if (!keepScroll || People.ItemsSource is not List<PersonTile> shown || !shown.SequenceEqual(visible)) People.ItemsSource = visible;
+        // Unchanged, or only some gone (names updated in place, someone set aside): keep the list, and with it the
+        // scroll position and the faces already shown.
+        if (keepScroll && People.ItemsSource is System.Collections.ObjectModel.ObservableCollection<PersonTile> shown)
+        {
+            var stay = visible.ToHashSet();
+            for (var i = shown.Count - 1; i >= 0; i--)
+                if (!stay.Contains(shown[i])) shown.RemoveAt(i);
+            if (!shown.SequenceEqual(visible)) People.ItemsSource = new System.Collections.ObjectModel.ObservableCollection<PersonTile>(visible);
+        }
+        else People.ItemsSource = new System.Collections.ObjectModel.ObservableCollection<PersonTile>(visible);
         EmptyText.Visibility = _all.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
         var toReview = _all.Count(p => p.Row.Name is null && !p.Row.Hidden && !p.Row.NotTagged && !p.Row.Later);
         WhoText.Text = toReview > 0 ? $"Who's this? ({toReview:N0})" : "Who's this?";
@@ -230,13 +253,12 @@ public sealed partial class PeoplePage : Page
         name.Click += async (_, _) =>
         {
             if (await NameAsync(XamlRoot, tile.Row) is not { } updated) return;
-            if (updated.Id == tile.Row.Id) tile.Update(updated);
-            else await LoadAsync(); // joined to someone
+            await RefreshAsync(); // named, or joined to someone
         };
         var merge = new MenuFlyoutItem { Text = "Same person as…", Icon = new SymbolIcon(Symbol.People) };
         merge.Click += async (_, _) =>
         {
-            if (await MergeAsync(tile.Row)) await LoadAsync();
+            if (await MergeAsync(tile.Row)) await RefreshAsync();
         };
         menu.Items.Add(name);
         menu.Items.Add(merge);
@@ -253,7 +275,7 @@ public sealed partial class PeoplePage : Page
             {
                 App.Services.People.SetLater(tile.Row.Id, !aside); // no name; back in Who's this? only when asked here
                 if (aside) App.Services.People.SetNotTagged(tile.Row.Id, false);
-                await LoadAsync();
+                await RefreshAsync();
             };
             menu.Items.Add(later);
         }
@@ -266,7 +288,7 @@ public sealed partial class PeoplePage : Page
         {
             App.Services.People.SetHidden(tile.Row.Id, !tile.Row.Hidden);
             if (!tile.Row.Hidden) App.Services.People.SetNotTagged(tile.Row.Id, false);
-            await LoadAsync();
+            await RefreshAsync();
         };
         menu.Items.Add(hide);
         menu.ShowAt((FrameworkElement)sender, e.GetPosition((UIElement)sender));

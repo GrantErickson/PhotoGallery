@@ -92,7 +92,10 @@ public sealed class CloudSyncService(AppServices services)
                         var result = await sync.RunAsync(full, new Progress<FaceSyncProgress>(p =>
                             StatusChanged?.Invoke($"{verb}… {p.PhotosRead:N0} photos")));
                         Log.Info($"OneDrive face sync: {result}");
-                        services.Faces.Clear(); // avatars are re-cropped from the new face boxes
+                        // Avatars are re-cropped from the new face boxes: only those of the people a face changed for
+                        // (all 3,000 after every check made People slow to show its faces each time).
+                        if (sync.EveryoneChanged) services.Faces.Clear();
+                        else services.Faces.Forget(sync.PeopleChanged);
                         messages.Add($"{result.People:N0} people, {result.Named:N0} named");
                         Completed?.Invoke();
                     }

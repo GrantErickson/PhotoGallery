@@ -99,10 +99,19 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
         var now = DateTime.UtcNow.ToString("O");
         media.SetSyncValue(LastSyncKey, now);
         if (fullScan) media.SetSyncValue(LastFullScanKey, now);
+        if (remapped > 0 || combined > 0) EveryoneChanged = true;
         return new FaceSyncResult(everyone.Count, named, read, matched, updated, faces, remapped, combined, fullScan, clock.Elapsed);
     }
 
     /// <summary>The file, beside the database, listing the photos read in the last run with faces OneDrive listed that can't be shown.</summary>
+    /// <summary>
+    /// After a run: the people (their ids here) a face was added to, taken from or moved on, so a picture of their
+    /// face made before may be out of date. Everyone's may be when <see cref="EveryoneChanged"/>.
+    /// </summary>
+    public HashSet<long> PeopleChanged { get; } = [];
+    /// <summary>After a run: people were folded into others, or faces dropped wholesale; any face picture may be out of date.</summary>
+    public bool EveryoneChanged { get; private set; }
+
     public string LeftOutFile => Path.Combine(Path.GetDirectoryName(database.Path)!, "faces-left-out.txt");
 
     /// <summary>
@@ -194,6 +203,7 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
             foreach (var gone in old.Values.Where(f => !faces.ContainsKey(f.PersonId)))
             {
                 db.Execute("DELETE FROM MediaFaces WHERE MediaId = @MediaId AND PersonId = @PersonId", gone, tx);
+                PeopleChanged.Add(gone.PersonId);
                 changed = true;
             }
             foreach (var face in faces.Values)
@@ -206,6 +216,7 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
                     ON CONFLICT(MediaId, PersonId) DO UPDATE SET
                         BoxX = excluded.BoxX, BoxY = excluded.BoxY, BoxW = excluded.BoxW, BoxH = excluded.BoxH, OneDriveFaceId = excluded.OneDriveFaceId
                     """, face, tx);
+                PeopleChanged.Add(face.PersonId);
                 changed = true;
             }
             if (changed) touched.Add(mediaId);
@@ -220,6 +231,7 @@ public sealed class OneDriveFaceSync(OneDrivePeopleClient client, GalleryDatabas
     {
         using var db = database.Open();
         var removed = db.Execute("DELETE FROM MediaFaces WHERE OneDriveFaceId IS NULL");
+        if (removed > 0) EveryoneChanged = true;
         if (removed > 0) Log.Info($"Face sync: dropped {removed:N0} face links not confirmed by OneDrive");
     }
 

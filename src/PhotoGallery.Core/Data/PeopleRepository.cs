@@ -120,8 +120,10 @@ public sealed class PeopleRepository(GalleryDatabase database)
         return db.Query<FaceRow>(
             """
             SELECT f.MediaId, f.PersonId, f.BoxX, f.BoxY, f.BoxW, f.BoxH
-            FROM MediaFaces f JOIN Media m ON m.Id = f.MediaId JOIN People p ON p.Id = f.PersonId
-            WHERE f.PersonId = @personId AND m.IsHidden = 0 AND m.Kind IN (1, 3) AND m.IsScreenshot = 0 AND m.OnlineOnly = 0
+            -- In this order (the person, their faces, each one's photo): left to choose, SQLite went through Media first,
+            -- 170 ms a person where this takes a few.
+            FROM People p CROSS JOIN MediaFaces f CROSS JOIN Media m ON m.Id = f.MediaId
+            WHERE p.Id = @personId AND f.PersonId = p.Id AND m.IsHidden = 0 AND m.Kind IN (1, 3) AND m.IsScreenshot = 0 AND m.OnlineOnly = 0
             ORDER BY m.OneDriveItemId IS NOT NULL AND m.OneDriveItemId = p.OneDriveCoverItemId DESC,
                      coalesce(f.BoxW < 0.6 AND f.BoxH < 0.7, 0) DESC, -- a box filling the frame is rarely a good face
                      coalesce(f.BoxW * f.BoxH, 0) DESC,

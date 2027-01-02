@@ -41,6 +41,18 @@ public sealed class FaceCropper(string cacheDirectory)
         }
     }
 
+    /// <summary>Forgets these people's avatars (their faces changed); they're re-cropped when next shown.</summary>
+    public void Forget(IEnumerable<long> personIds)
+    {
+        foreach (var id in personIds)
+        {
+            var target = Path.Combine(cacheDirectory, $"{id}.jpg");
+            try { File.Delete(target); File.Delete(target + ".none"); }
+            catch (IOException) { }
+            catch (UnauthorizedAccessException) { }
+        }
+    }
+
     /// <summary>
     /// A crop made before, without making one: true if the person has been tried (<paramref name="path"/> is their face,
     /// or null if none of their photos had a usable one); false if not yet.
