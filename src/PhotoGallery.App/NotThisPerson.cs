@@ -16,9 +16,11 @@ public static class NotThisPerson
     public static void AddMenuItems(IList<MenuFlyoutItemBase> items, XamlRoot root, long personId, Func<IReadOnlyCollection<long>> mediaIds, Action done)
     {
         var name = App.Services.People.Get(personId)?.Name;
-        var not = new MenuFlyoutItem { Text = name is null ? "Not this person" : $"Not {name}", Icon = new SymbolIcon(Symbol.BlockContact) };
+        var count = mediaIds().Count;
+        var these = count > 1 ? $" ({count:N0} photos)" : "";
+        var not = new MenuFlyoutItem { Text = (name is null ? "Not this person" : $"Not {name}") + these, Icon = new SymbolIcon(Symbol.BlockContact) };
         not.Click += async (_, _) => { if (await RejectAsync(root, personId, mediaIds(), askWho: false)) done(); };
-        var actually = new MenuFlyoutItem { Text = "It's actually…", Icon = new SymbolIcon(Symbol.Switch) };
+        var actually = new MenuFlyoutItem { Text = count > 1 ? "They're actually…" : "It's actually…", Icon = new SymbolIcon(Symbol.Switch) };
         actually.Click += async (_, _) => { if (await RejectAsync(root, personId, mediaIds(), askWho: true)) done(); };
         items.Add(not);
         items.Add(actually);

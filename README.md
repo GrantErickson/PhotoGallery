@@ -178,13 +178,13 @@ works out live in its own database.
   - **Not someone I know**: left out of People.
 
   **Not this person**: when OneDrive has put a photo with the wrong person, take it off them, or say who it really is
-  (**It's actually…**, someone you've named). On a person's page, select the photos and use **Not this person**; in the
+  (**It's actually…**, someone you've named). On a person's page, right-click a photo (or several selected ones), or select them and use **Not this person**; in the
   viewer, right-click their name under People; in Who's this?, right-click one of the faces before naming. It goes to
   OneDrive too, and stays that way when OneDrive is read again. The photo's details list what was taken off, each with
   **It is them after all**.
 
-  **Use as their picture**: the face a person is shown by. On their page, select one photo and use **Use as their
-  picture**; or in the viewer, right-click their name under People. It becomes their cover in OneDrive too.
+  **Use as their picture**: the face a person is shown by. On their page, right-click a photo (or select one and use **Use as their
+  picture**); or in the viewer, right-click their name under People. It becomes their cover in OneDrive too.
 
   People › Show has both, to change your mind, and **Not named yet**: everyone still without a name, to scan at a
   glance. People can go in the same order as Who's this? (most photos of all time, of the last year or of the last

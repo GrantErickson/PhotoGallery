@@ -1173,6 +1173,14 @@ public sealed partial class GalleryView : UserControl
             menu.Items.Add(MenuItem("Open", Symbol.OpenFile, () => Open(state.Item)));
         menu.Items.Add(RateMenu(ids));
         menu.Items.Add(UtilityMenu(ids));
+        // On a person's page: this photo for their picture; or these aren't them (and, if wanted, who they are).
+        if (_baseFilter?.PersonId is { } personId)
+        {
+            menu.Items.Add(new MenuFlyoutSeparator());
+            if (ids.Count == 1) menu.Items.Add(NotThisPerson.CoverMenuItem(personId, () => ids));
+            NotThisPerson.AddMenuItems(menu.Items, XamlRoot, personId, () => ids, () => _ = ReloadAsync(keepPosition: true));
+            menu.Items.Add(new MenuFlyoutSeparator());
+        }
         if (ids.Count > 1) menu.Items.Add(MenuItem("Show their track on the map", Symbol.Directions, () => ShowTrack(ids)));
         if (ids.Count == 1 && !ShowsWholeTimeline)
         {
