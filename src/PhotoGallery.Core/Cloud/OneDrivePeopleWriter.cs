@@ -33,6 +33,9 @@ public sealed class OneDrivePeopleWriter(OneDrivePeopleClient client, PeopleRepo
                     case PeopleChangeKind.Merge when change.IntoPersonId is { } into && change.Name is { } name:
                         await client.MergeAsync(_driveId, change.OneDrivePersonId, into, name, ct);
                         break;
+                    case PeopleChangeKind.Cover when change.ItemId is { } cover:
+                        await client.SetCoverAsync(_driveId, change.OneDrivePersonId, cover, ct);
+                        break;
                     case PeopleChangeKind.RemoveFace when change.FaceId is { } face:
                         await client.RemoveFaceAsync(_driveId, change.OneDrivePersonId, face, ct);
                         break;

@@ -508,6 +508,11 @@ public sealed class GalleryDatabase
         ALTER TABLE PeopleChanges ADD COLUMN ItemId TEXT;
         ALTER TABLE PeopleChanges ADD COLUMN FaceId TEXT;
         """,
+        // v32: the photo chosen by hand for a person's picture (PeopleRepository.SetCover). It comes before the one
+        // OneDrive names (OneDriveCoverItemId), which a read from OneDrive keeps writing.
+        """
+        ALTER TABLE People ADD COLUMN CoverMediaId INTEGER REFERENCES Media(Id) ON DELETE SET NULL;
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

@@ -183,6 +183,15 @@ public sealed class OneDrivePeopleClient(IOneDriveWebToken token, HttpMessageHan
     }
 
     /// <summary>
+    /// Sets the photo a person's picture is taken from in OneDrive, as its People page does
+    /// (<c>PATCH recognizedEntities/{id}</c> with <c>representativeItemId</c>).
+    /// </summary>
+    public async Task SetCoverAsync(string driveId, string personId, string itemId, CancellationToken ct = default)
+    {
+        using var _ = await SendAsync(HttpMethod.Patch, EntityUrl(driveId, personId), new { representativeItemId = itemId }, ct);
+    }
+
+    /// <summary>
     /// Takes a face off a person in OneDrive, as "not this person" on its People page does
     /// (<c>DELETE recognizedEntities/{person}/detectedEntities/{face}/$ref</c>).
     /// </summary>

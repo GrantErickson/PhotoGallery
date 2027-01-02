@@ -344,7 +344,7 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="data:FaceRow">
                                 <HyperlinkButton Content="{x:Bind DisplayName}" Padding="0" Margin="0,0,0,2" Click="OnPersonClick" Tag="{x:Bind}"
-                                                 RightTapped="OnPersonRightTapped" ToolTipService.ToolTip="Their photos. Right-click if this isn't them."
+                                                 RightTapped="OnPersonRightTapped" ToolTipService.ToolTip="Their photos. Right-click to use this photo as their picture, or if this isn't them."
                                                  PointerEntered="OnPersonPointerEntered" PointerExited="OnPersonPointerExited" />
                             </DataTemplate>
                         </ItemsControl.ItemTemplate>

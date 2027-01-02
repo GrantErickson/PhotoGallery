@@ -63,9 +63,19 @@ public sealed class PersonTile(PersonRow row) : Observable
 
     public Visibility NoCover => _cover is null ? Visibility.Visible : Visibility.Collapsed;
 
+    /// <summary>Their picture was chosen anew: drops the one shown and makes it again.</summary>
+    public void RenewCover()
+    {
+        _loading = false;
+        Cover = null;
+        _ = EnsureCoverAsync();
+    }
+
     public void Update(PersonRow row)
     {
+        var newCover = row.CoverMediaId != Row.CoverMediaId && _cover is not null;
         Row = row;
+        if (newCover) RenewCover();
         OnPropertyChanged(nameof(Name));
         OnPropertyChanged(nameof(NameOpacity));
         OnPropertyChanged(nameof(CountText));
@@ -79,7 +89,8 @@ public sealed class PersonTile(PersonRow row) : Observable
         // Made before: shown at once, without asking the library which photo to use.
         if (App.Services.Faces.TryGetCached(personId, out var made) && made is not null)
         {
-            Cover = new BitmapImage(new Uri(made)) { DecodePixelWidth = 300 };
+            // Not from the image cache: the file is written again when their picture changes.
+            Cover = new BitmapImage(new Uri(made)) { DecodePixelWidth = 300, CreateOptions = BitmapCreateOptions.IgnoreImageCache };
             return;
         }
         var path = await Task.Run(async () =>
@@ -92,7 +103,7 @@ public sealed class PersonTile(PersonRow row) : Observable
             if (await App.Services.Faces.GetOrCreateAsync(personId, candidates) is { } face) return face;
             return App.Services.Media.GetPath(id) is { } source ? await App.Services.Thumbnails.GetOrCreateAsync(id, source) : null;
         });
-        if (path is not null) Cover = new BitmapImage(new Uri(path)) { DecodePixelWidth = 300 };
+        if (path is not null) Cover = new BitmapImage(new Uri(path)) { DecodePixelWidth = 300, CreateOptions = BitmapCreateOptions.IgnoreImageCache };
     }
 }
 
@@ -113,6 +124,7 @@ public sealed partial class PeoplePage : Page
         OrderBox.SelectedIndex = Math.Clamp(App.Services.Settings.ReviewOrder, 0, 2);
         _settingOrder = false;
         NavigationCacheMode = NavigationCacheMode.Required; // keep the scroll position when coming back from a person
+        NotThisPerson.PictureChanged += id => DispatcherQueue?.TryEnqueue(() => _all.FirstOrDefault(t => t.Row.Id == id)?.RenewCover());
         // New people, names or face boxes from OneDrive: rebuild the tiles (and their avatars) now or when next shown.
         App.Services.CloudSync.Completed += () => DispatcherQueue?.TryEnqueue(() =>
         {

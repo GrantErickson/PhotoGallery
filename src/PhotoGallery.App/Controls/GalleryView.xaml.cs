@@ -161,7 +161,7 @@ public sealed partial class GalleryView : UserControl
             _settingScreenshots = false;
         }
         _baseFilter = value;
-        NotPersonButton.Visibility = value?.PersonId is null ? Visibility.Collapsed : Visibility.Visible;
+        NotPersonButton.Visibility = PersonPictureButton.Visibility = value?.PersonId is null ? Visibility.Collapsed : Visibility.Visible;
         if (_loaded) _ = ReloadAsync(keepInView, keepInView ? "The selected photo isn't in these results" : null);
     }
 
@@ -190,7 +190,7 @@ public sealed partial class GalleryView : UserControl
         ReopenViewerOnLoad = null;
         _loaded = true;
         RemoveFromAlbumButton.Visibility = AlbumId is null ? Visibility.Collapsed : Visibility.Visible;
-        NotPersonButton.Visibility = _baseFilter?.PersonId is null ? Visibility.Collapsed : Visibility.Visible;
+        NotPersonButton.Visibility = PersonPictureButton.Visibility = _baseFilter?.PersonId is null ? Visibility.Collapsed : Visibility.Visible;
         JumpList.Visibility = Flat ? Visibility.Collapsed : Visibility.Visible;
         S.Indexing.LibraryChanged += OnLibraryChanged;
         _scroller ??= FindDescendant<ScrollViewer>(Grid);
@@ -1643,6 +1643,11 @@ public sealed partial class GalleryView : UserControl
         NotPersonMenu.Items.Clear();
         if (_baseFilter?.PersonId is not { } personId) return;
         NotThisPerson.AddMenuItems(NotPersonMenu.Items, XamlRoot, personId, SelectedIds, () => _ = ReloadAsync(keepPosition: true));
+    }
+
+    private void OnUseAsPicture(object sender, RoutedEventArgs e)
+    {
+        if (_baseFilter?.PersonId is { } personId) _ = NotThisPerson.UseAsPictureAsync(personId, SelectedIds());
     }
 
     private void OnRemoveFromAlbum(object sender, RoutedEventArgs e)

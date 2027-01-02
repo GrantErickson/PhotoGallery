@@ -302,6 +302,8 @@ public sealed partial class ViewerControl : UserControl
     {
         if (((FrameworkElement)sender).Tag is not FaceRow face || _current is not { } item) return;
         var menu = new MenuFlyout();
+        if (face.Box is not null) menu.Items.Add(NotThisPerson.CoverMenuItem(face.PersonId, () => [item.Id]));
+        menu.Items.Add(new MenuFlyoutSeparator());
         NotThisPerson.AddMenuItems(menu.Items, XamlRoot, face.PersonId, () => [item.Id], RefreshTags);
         menu.ShowAt((FrameworkElement)sender, e.GetPosition((UIElement)sender));
         e.Handled = true;

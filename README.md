@@ -183,6 +183,9 @@ works out live in its own database.
   OneDrive too, and stays that way when OneDrive is read again. The photo's details list what was taken off, each with
   **It is them after all**.
 
+  **Use as their picture**: the face a person is shown by. On their page, select one photo and use **Use as their
+  picture**; or in the viewer, right-click their name under People. It becomes their cover in OneDrive too.
+
   People › Show has both, to change your mind, and **Not named yet**: everyone still without a name, to scan at a
   glance. People can go in the same order as Who's this? (most photos of all time, of the last year or of the last
   3 months), with each person's recent count under their picture. Right-click anyone on People to name, join or set

@@ -38,6 +38,8 @@ public static class PeopleChangeKind
     public const string RemoveFace = "unface";
     /// <summary>A face given to a person ("it's actually…", or "it is them after all").</summary>
     public const string AssignFace = "face";
+    /// <summary>The photo a person's picture is taken from.</summary>
+    public const string Cover = "cover";
 }
 
 /// <summary>A face taken off someone in a photo by hand, and who it was said to be instead, if anyone.</summary>
@@ -119,7 +121,7 @@ public sealed class PeopleRepository(GalleryDatabase database)
             SELECT p.Id, p.Name, c.Count, c.Recent, p.Hidden, p.NotTagged, {WaitingLater} AS Later, p.Later AS LaterSince,
                    (SELECT f.MediaId FROM MediaFaces f JOIN crowd ON crowd.MediaId = f.MediaId JOIN Media m ON m.Id = f.MediaId
                      WHERE f.PersonId = p.Id AND m.IsHidden = 0
-                     ORDER BY coalesce(m.OneDriveItemId = p.OneDriveCoverItemId, 0) DESC,
+                     ORDER BY f.MediaId IS p.CoverMediaId DESC, coalesce(m.OneDriveItemId = p.OneDriveCoverItemId, 0) DESC,
                               m.IsScreenshot, m.Kind = 2, crowd.Faces, m.Rating DESC, m.DateTaken DESC LIMIT 1) AS CoverMediaId
             FROM People p JOIN counts c ON c.PersonId = p.Id
             WHERE @includeHidden OR p.Hidden = 0
@@ -142,7 +144,8 @@ public sealed class PeopleRepository(GalleryDatabase database)
             -- 170 ms a person where this takes a few.
             FROM People p CROSS JOIN MediaFaces f CROSS JOIN Media m ON m.Id = f.MediaId
             WHERE p.Id = @personId AND f.PersonId = p.Id AND m.IsHidden = 0 AND m.Kind IN (1, 3) AND m.IsScreenshot = 0 AND m.OnlineOnly = 0
-            ORDER BY m.OneDriveItemId IS NOT NULL AND m.OneDriveItemId = p.OneDriveCoverItemId DESC,
+            ORDER BY f.MediaId IS p.CoverMediaId DESC, -- chosen by hand
+                     m.OneDriveItemId IS NOT NULL AND m.OneDriveItemId = p.OneDriveCoverItemId DESC,
                      coalesce(f.BoxW < 0.6 AND f.BoxH < 0.7, 0) DESC, -- a box filling the frame is rarely a good face
                      coalesce(f.BoxW * f.BoxH, 0) DESC,
                      (SELECT count(*) FROM MediaFaces c WHERE c.MediaId = f.MediaId), m.Rating DESC, m.DateTaken DESC
@@ -306,6 +309,34 @@ public sealed class PeopleRepository(GalleryDatabase database)
             // Ids from SyncIds still go up in the order changes are made (they're sent in id order), on any computer.
             "INSERT INTO PeopleChanges (Id, Kind, OneDrivePersonId, IntoPersonId, Name, Created) VALUES (@id, @kind, @guid, @into, @name, @created)",
             new { id = Sync.SyncIds.New(), kind, guid, into, name, created = DateTimeOffset.UtcNow.ToUnixTimeSeconds() }, tx);
+        return true;
+    }
+
+    // ---------- Their picture ----------
+
+    /// <summary>
+    /// Makes this photo the one the person's picture is taken from (their face in it), here and in OneDrive. False if
+    /// they aren't marked in it.
+    /// </summary>
+    public bool SetCover(long personId, long mediaId)
+    {
+        using var db = database.Open();
+        using var tx = db.BeginTransaction();
+        if (!db.ExecuteScalar<bool>("SELECT EXISTS (SELECT 1 FROM MediaFaces WHERE MediaId = @mediaId AND PersonId = @personId)", new { mediaId, personId }, tx))
+            return false;
+        db.Execute("UPDATE People SET CoverMediaId = @mediaId WHERE Id = @personId", new { mediaId, personId }, tx);
+        var guid = db.ExecuteScalar<string?>("SELECT OneDrivePersonId FROM People WHERE Id = @personId", new { personId }, tx);
+        var itemId = db.ExecuteScalar<string?>("SELECT OneDriveItemId FROM Media WHERE Id = @mediaId", new { mediaId }, tx);
+        var queued = guid is not null && itemId is not null;
+        if (queued)
+        {
+            // Chosen again before the first was sent: only the last stands.
+            db.Execute("DELETE FROM PeopleChanges WHERE Kind = 'cover' AND OneDrivePersonId = @guid AND Failed = 0", new { guid }, tx);
+            db.Execute("INSERT INTO PeopleChanges (Id, Kind, OneDrivePersonId, ItemId, Created) VALUES (@id, 'cover', @guid, @itemId, @created)",
+                new { id = Sync.SyncIds.New(), guid, itemId, created = DateTimeOffset.UtcNow.ToUnixTimeSeconds() }, tx);
+        }
+        tx.Commit();
+        if (queued) ChangesQueued?.Invoke();
         return true;
     }
 

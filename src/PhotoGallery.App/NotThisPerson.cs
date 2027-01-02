@@ -24,6 +24,38 @@ public static class NotThisPerson
         items.Add(actually);
     }
 
+    /// <summary>"Use as their picture", for a menu: this photo's face of them becomes the person's picture.</summary>
+    public static MenuFlyoutItem CoverMenuItem(long personId, Func<IReadOnlyCollection<long>> mediaIds, Action? done = null)
+    {
+        var item = new MenuFlyoutItem { Text = "Use as their picture", Icon = new SymbolIcon(Symbol.Contact) };
+        item.Click += async (_, _) => { if (await UseAsPictureAsync(personId, mediaIds())) done?.Invoke(); };
+        return item;
+    }
+
+    /// <summary>Makes the one photo given the person's picture, here and in OneDrive; false if it couldn't be.</summary>
+    public static async Task<bool> UseAsPictureAsync(long personId, IReadOnlyCollection<long> mediaIds)
+    {
+        if (mediaIds.Count != 1)
+        {
+            App.MainWindow.ShowStatus("Select the one photo to use for their picture.");
+            return false;
+        }
+        var mediaId = mediaIds.First();
+        var name = App.Services.People.Get(personId)?.DisplayName ?? "them";
+        if (!await Task.Run(() => App.Services.People.SetCover(personId, mediaId)))
+        {
+            App.MainWindow.ShowStatus($"{name} isn't marked in that photo.");
+            return false;
+        }
+        App.Services.Faces.Forget([personId]); // made again from this photo when next shown
+        PictureChanged?.Invoke(personId);
+        App.MainWindow.ShowStatus($"That's the picture for {name} now.");
+        return true;
+    }
+
+    /// <summary>A person's picture was chosen: tiles showing the old one make theirs again.</summary>
+    public static event Action<long>? PictureChanged;
+
     /// <summary>Takes the photos off the person (asking who it is instead, with <paramref name="askWho"/>); false if nothing changed.</summary>
     public static async Task<bool> RejectAsync(XamlRoot root, long personId, IReadOnlyCollection<long> mediaIds, bool askWho)
     {
@@ -42,7 +74,9 @@ public static class NotThisPerson
             return false;
         }
         // Their face pictures may have been cut from one of these photos.
-        App.Services.Faces.Forget(actual is null ? [personId] : [personId, actual.Id]);
+        long[] theirs = actual is null ? [personId] : [personId, actual.Id];
+        App.Services.Faces.Forget(theirs);
+        foreach (var id in theirs) PictureChanged?.Invoke(id);
         var photos = changed == 1 ? "1 photo" : $"{changed:N0} photos";
         App.MainWindow.ShowStatus(actual is null
             ? $"{photos} taken off {person.DisplayName}. The photo's details can put them back."

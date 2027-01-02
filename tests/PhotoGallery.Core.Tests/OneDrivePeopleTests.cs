@@ -527,6 +527,42 @@ public sealed class OneDrivePeopleTests : IDisposable
     }
 
     [Fact]
+    public async Task A_photo_chosen_for_someones_picture_comes_first_and_goes_to_OneDrive()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var a = AddPhoto(@"D:\OneDrive\Pictures\a.jpg");
+        var b = AddPhoto(@"D:\OneDrive\Pictures\b.jpg");
+        var c = AddPhoto(@"D:\OneDrive\Pictures\c.jpg");
+        var server = new Server(url => url switch
+        {
+            _ when url.EndsWith("/drive?select=id") => """{"id":"D"}""",
+            _ when url.Contains("recognizedEntities") => Page(null, Person("big", "Megan")),
+            _ when url.Contains("items/root/items") => Page(null,
+                Photo("D!a", "Pictures", "a.jpg", "ea", Face("fa", "big", 0, 0, 900, 900)),   // the biggest face: the picture by itself
+                Photo("D!b", "Pictures", "b.jpg", "eb", Face("fb", "big", 0, 0, 100, 100))),
+            _ => null,
+        });
+        await Sync(server).RunAsync(fullScan: true, ct: ct);
+        var megan = _people.GetPeople().Single().Id;
+        Assert.Equal(a, _people.GetCoverCandidates(megan, 8)[0].MediaId);
+
+        Assert.False(_people.SetCover(megan, c)); // she isn't in it
+        Assert.True(_people.SetCover(megan, a));
+        Assert.True(_people.SetCover(megan, b)); // changed her mind before it was sent: only this goes
+        Assert.Equal(b, _people.GetCoverCandidates(megan, 8)[0].MediaId);
+        Assert.Equal(b, _people.GetPeople().Single().CoverMediaId);
+
+        var writes = new Writes((_, _) => (HttpStatusCode.OK, Person("big", "Megan")));
+        Assert.Equal(new PeopleSendResult(1, 0, 0), await Writer(writes).SendAsync(ct));
+        Assert.Equal((HttpMethod.Patch, $"{Api}/drives/D/recognizedEntities/big?expand=identity/user/thumbnails", """{"representativeItemId":"D!b"}"""),
+            (writes.Requests[^1].Method, writes.Requests[^1].Url, writes.Requests[^1].Body));
+
+        // Reading OneDrive again (which names no cover here) leaves the choice.
+        await Sync(server).RunAsync(fullScan: true, ct: ct);
+        Assert.Equal(b, _people.GetCoverCandidates(megan, 8)[0].MediaId);
+    }
+
+    [Fact]
     public async Task A_photo_said_not_to_be_of_someone_stays_off_them_and_OneDrive_is_told()
     {
         var ct = TestContext.Current.CancellationToken;
