@@ -35,10 +35,25 @@ public sealed class FaceCropper(string cacheDirectory)
         if (!Directory.Exists(cacheDirectory)) return;
         foreach (var file in Directory.EnumerateFiles(cacheDirectory))
         {
+            if (Path.GetFileName(file).StartsWith('.')) continue; // a mark, not a picture
             try { File.Delete(file); }
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
         }
+    }
+
+    /// <summary>
+    /// Forgets every avatar once: those made before changes from other computers said whose to make again may show a
+    /// picture chosen since on another computer wrongly.
+    /// </summary>
+    public void ClearOnce(string mark)
+    {
+        var path = Path.Combine(cacheDirectory, "." + mark);
+        if (File.Exists(path)) return;
+        Clear();
+        try { Directory.CreateDirectory(cacheDirectory); File.WriteAllText(path, ""); }
+        catch (IOException) { }
+        catch (UnauthorizedAccessException) { }
     }
 
     /// <summary>Forgets these people's avatars (their faces changed); they're re-cropped when next shown.</summary>
