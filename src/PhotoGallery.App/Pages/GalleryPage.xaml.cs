@@ -306,6 +306,11 @@ public sealed partial class GalleryPage : Page
         if (_personId is not { } id || App.Services.People.Get(id) is not { } person) return;
         if (await PeoplePage.NameAsync(XamlRoot, person) is not { } updated) return;
         if (updated.Id == person.Id) TitleText.Text = updated.DisplayName;
-        else PeoplePage.Open(updated); // joined to someone: their photos now
+        else
+        {
+            // Joined to someone: their photos now, in this page's place (Back goes to People, not to the emptied person).
+            PeoplePage.Open(updated);
+            App.MainWindow.ForgetPreviousPage();
+        }
     }
 }

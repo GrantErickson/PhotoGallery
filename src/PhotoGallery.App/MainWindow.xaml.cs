@@ -504,6 +504,13 @@ public sealed partial class MainWindow : Window
 
     public void Navigate(Type page, object? parameter) => ContentFrame.Navigate(page, parameter);
 
+    /// <summary>Takes the page that was showing before the current one out of Back's way (it has nothing to show any more).</summary>
+    public void ForgetPreviousPage()
+    {
+        if (ContentFrame.BackStack.Count > 0) ContentFrame.BackStack.RemoveAt(ContentFrame.BackStack.Count - 1);
+        UpdateBackButton();
+    }
+
     /// <summary>Blurry photos, blurriest first (the Live switch narrows it to photos with a video to pick a frame from).</summary>
     private static GalleryRequest BlurryRequest()
     {
