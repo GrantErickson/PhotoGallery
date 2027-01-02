@@ -67,6 +67,7 @@ public static class Deletion
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary, // it can be restored from the Recycle Bin
         };
+        dialog.CloseOnEscape();
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return false;
         if (dontAsk.IsChecked == true)
         {

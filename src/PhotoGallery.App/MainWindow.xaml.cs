@@ -379,6 +379,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
+        dialog.CloseOnEscape();
         switch (await dialog.ShowAsync())
         {
             case ContentDialogResult.Primary:
@@ -442,6 +443,7 @@ public sealed partial class MainWindow : Window
             CloseButtonText = "Keep this computer's own library",
             DefaultButton = ContentDialogButton.Primary,
         };
+        dialog.CloseOnEscape();
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return false;
         Nav.SelectedItem = Nav.SettingsItem; // where the join says how far it is
         return true;

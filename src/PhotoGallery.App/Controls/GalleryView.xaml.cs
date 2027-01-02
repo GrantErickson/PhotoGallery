@@ -37,6 +37,8 @@ public sealed partial class GalleryView : UserControl
     public GalleryView()
     {
         InitializeComponent();
+        PeopleFlyout.CloseOnEscape();
+        TagFlyout.CloseOnEscape();
         Emailing.AddMenuItems(EmailMenu.Items, SelectedIds);
         SizeSlider.Value = S.Settings.TileSize;
         _initialized = true;

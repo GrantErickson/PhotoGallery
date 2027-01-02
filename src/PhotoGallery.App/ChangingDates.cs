@@ -73,6 +73,7 @@ public static class ChangingDates
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
+        dialog.CloseOnEscape();
 
         void Update()
         {

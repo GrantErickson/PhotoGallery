@@ -334,6 +334,7 @@ public sealed partial class PeoplePage : Page
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
+        dialog.CloseOnEscape();
 
         long? shown = null;
         async void Update()
@@ -420,6 +421,7 @@ public sealed partial class PeoplePage : Page
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
+        dialog.CloseOnEscape();
         if (await dialog.ShowAsync() != ContentDialogResult.Primary || box.SelectedIndex < 0) return false;
         var target = named[box.SelectedIndex].Row;
         await Task.Run(() => App.Services.People.Merge(source.Id, target.Id));

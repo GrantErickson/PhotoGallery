@@ -182,6 +182,7 @@ public static class AlbumSharing
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
+        dialog.CloseOnEscape();
 
         var closed = new CancellationTokenSource(); // not disposed: a step may still be finishing when the dialog closes
         string? url = null;

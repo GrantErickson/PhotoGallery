@@ -56,6 +56,7 @@ public static class Compressing
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
+        dialog.CloseOnEscape();
         if (await dialog.ShowAsync() != ContentDialogResult.Primary) return;
 
         var added = await Task.Run(() => S.Compression.Queue(chosen.Select(i => i.Id).ToList()));

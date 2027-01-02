@@ -18,6 +18,7 @@ public static class Dialogs
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Primary,
         };
+        dialog.CloseOnEscape();
         box.Loaded += (_, _) => box.SelectAll();
         return await dialog.ShowAsync() == ContentDialogResult.Primary ? box.Text.Trim() : null;
     }
@@ -33,6 +34,7 @@ public static class Dialogs
             CloseButtonText = "Cancel",
             DefaultButton = ContentDialogButton.Close,
         };
+        dialog.CloseOnEscape();
         return await dialog.ShowAsync() == ContentDialogResult.Primary;
     }
 
@@ -47,6 +49,7 @@ public static class Dialogs
             CloseButtonText = "OK",
             DefaultButton = ContentDialogButton.Close,
         };
+        dialog.CloseOnEscape();
         await dialog.ShowAsync();
     }
 }
