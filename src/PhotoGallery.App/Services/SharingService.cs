@@ -400,6 +400,12 @@ public sealed class SharingService(AppServices services)
 
         if (result.Removed.Count > 0) services.ForgetRemoved(result.Removed);
         services.Thumbnails.Invalidate(result.Thumbnails);
+        if (result.People.Count > 0)
+        {
+            // Their pictures are made again from the faces and the chosen photo as they are now.
+            services.Faces.Forget(result.People);
+            NotThisPerson.RaisePictureChanged(result.People);
+        }
         services.Similar.Refresh(result.Embeddings);
         if (result.Changed)
         {

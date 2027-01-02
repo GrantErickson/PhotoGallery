@@ -61,6 +61,9 @@ public sealed class SyncResult
     /// <summary>Items whose embedding changed or went (for the similarity index in memory).</summary>
     public HashSet<long> Embeddings { get; } = [];
 
+    /// <summary>People who changed, or whose faces did: the picture kept of each here may be out of date.</summary>
+    public HashSet<long> People { get; } = [];
+
     public HashSet<string> Tables { get; } = new(StringComparer.Ordinal);
 
     /// <summary>Computers that write a newer format than this version reads: it needs updating to take in their changes.</summary>

@@ -266,6 +266,33 @@ public sealed class SyncTests : IDisposable
     // ---------- Merging ----------
 
     [Fact]
+    public async Task A_picture_chosen_for_someone_arrives_and_says_whose_picture_to_make_again()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        long person;
+        using (var db = main.Database.Open())
+        {
+            person = db.ExecuteScalar<long>("INSERT INTO People (OneDrivePersonId, Name) VALUES ('p1', 'Megan') RETURNING Id");
+            db.Execute("INSERT INTO MediaFaces (MediaId, PersonId) VALUES (@a, @person), (@b, @person)", new { a = a.Id, b = b.Id, person });
+        }
+        await SyncAllAsync(main, laptop);
+
+        using (var db = main.Database.Open())
+            db.Execute("UPDATE People SET CoverMediaId = @b WHERE Id = @person", new { b = b.Id, person });
+        await main.SyncAsync();
+        var arrived = await laptop.SyncAsync();
+
+        Assert.Equal(b.Id, Scalar(laptop, "SELECT CoverMediaId FROM People WHERE Id = @person", new { person }));
+        Assert.Equal([person], arrived.People);
+
+        // Taking a photo off them changes whose picture it may be, too.
+        using (var db = main.Database.Open())
+            db.Execute("DELETE FROM MediaFaces WHERE MediaId = @a AND PersonId = @person", new { a = a.Id, person });
+        await main.SyncAsync();
+        Assert.Equal([person], (await laptop.SyncAsync()).People);
+    }
+
+    [Fact]
     public async Task Changes_to_different_fields_of_one_photo_both_survive()
     {
         var (main, laptop, a, _) = await TwoComputersAsync();

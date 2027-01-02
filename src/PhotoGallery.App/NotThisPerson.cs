@@ -58,6 +58,12 @@ public static class NotThisPerson
     /// <summary>A person's picture was chosen: tiles showing the old one make theirs again.</summary>
     public static event Action<long>? PictureChanged;
 
+    /// <summary>Another computer changed these people or their faces.</summary>
+    public static void RaisePictureChanged(IEnumerable<long> people)
+    {
+        foreach (var id in people) PictureChanged?.Invoke(id);
+    }
+
     /// <summary>Takes the photos off the person (asking who it is instead, with <paramref name="askWho"/>); false if nothing changed.</summary>
     public static async Task<bool> RejectAsync(XamlRoot root, long personId, IReadOnlyCollection<long> mediaIds, bool askWho)
     {
