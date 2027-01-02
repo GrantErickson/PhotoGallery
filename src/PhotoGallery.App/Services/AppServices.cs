@@ -40,7 +40,7 @@ public sealed class AppServices
         PlaceNames = new PlaceNameService(this);
         PlaceSearch = new PlaceSearchService(this);
         Faces = new Imaging.FaceCropper(Paths.Faces);
-        Faces.ClearOnce("follows-other-computers");
+        Faces.ClearOnce("shared"); // from here on a shared library's computers show the same pictures
         Thumbnails = new ThumbnailCache(Paths.Thumbnails);
         Thumbnails.Failed += (path, ex) => Log.Error($"Thumbnail failed for {path}", ex);
         // Edited photos get thumbnails with their edits applied.

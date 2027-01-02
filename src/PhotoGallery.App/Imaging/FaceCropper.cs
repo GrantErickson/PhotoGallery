@@ -29,6 +29,12 @@ public sealed class FaceCropper(string cacheDirectory)
     private readonly SemaphoreSlim _gate = new(2);
     private FaceDetector? _detector;
 
+    /// <summary>A shared library's picture of a person (Sync.FacePacks.ReadAsync): used rather than making one here.</summary>
+    public Func<long, CancellationToken, Task<byte[]?>>? Shared { get; set; }
+
+    /// <summary>A picture was made here of a person, from a photo: for a shared library to pass on (Sync.FacePacks.Add).</summary>
+    public Action<long, long, string>? Made { get; set; }
+
     /// <summary>Forgets every avatar (after people or face boxes change); they're re-cropped when next shown.</summary>
     public void Clear()
     {
@@ -81,9 +87,10 @@ public sealed class FaceCropper(string cacheDirectory)
 
     /// <summary>
     /// Path of a square face crop for the person, or null if none of the candidates has a usable face. Candidates
-    /// with a face box (fractions of the upright photo) are cropped to it directly.
+    /// with a face box (fractions of the upright photo) are cropped to it directly. In a shared library the picture
+    /// another computer made is used if there is one, and one made here is passed on.
     /// </summary>
-    public async Task<string?> GetOrCreateAsync(long personId, IEnumerable<(string Path, FaceBox? Box)> candidates)
+    public async Task<string?> GetOrCreateAsync(long personId, IEnumerable<(long MediaId, string Path, FaceBox? Box)> candidates)
     {
         var target = Path.Combine(cacheDirectory, $"{personId}.jpg");
         var miss = target + ".none";
@@ -93,18 +100,26 @@ public sealed class FaceCropper(string cacheDirectory)
         await _gate.WaitAsync();
         try
         {
+            if (File.Exists(target)) return target;
+            Directory.CreateDirectory(cacheDirectory);
+            if (Shared is { } fetch && await fetch(personId, CancellationToken.None) is { } jpeg)
+            {
+                await File.WriteAllBytesAsync(target, jpeg);
+                return target;
+            }
             if (!FaceDetector.IsSupported) return null;
             _detector ??= await FaceDetector.CreateAsync();
-            Directory.CreateDirectory(cacheDirectory);
 
             (CanvasBitmap Bitmap, BitmapBounds Face, double Fraction)? best = null;
-            foreach (var (path, box) in candidates)
+            long from = 0;
+            foreach (var (mediaId, path, box) in candidates)
             {
                 if (box is { } known)
                 {
                     if (await KnownFaceAsync(path, known) is not { } face) continue;
                     best?.Bitmap.Dispose();
                     best = face;
+                    from = mediaId;
                     break;
                 }
                 var found = await LargestFaceAsync(path);
@@ -113,6 +128,7 @@ public sealed class FaceCropper(string cacheDirectory)
                 {
                     best?.Bitmap.Dispose();
                     best = found;
+                    from = mediaId;
                 }
                 else
                 {
@@ -128,6 +144,7 @@ public sealed class FaceCropper(string cacheDirectory)
             }
             using (choice.Bitmap)
                 await SaveCropAsync(choice.Bitmap, choice.Face, target, OutputSize);
+            Made?.Invoke(personId, from, target);
             return target;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)

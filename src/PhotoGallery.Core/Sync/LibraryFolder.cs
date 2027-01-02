@@ -14,6 +14,7 @@ namespace PhotoGallery.Core.Sync;
 ///   computer.json                its name, when it last wrote, how far it has read the others
 ///   changes-000000042.jsonl      its changes from batch 42 on, added to at the end as it makes more
 ///   thumbs\000117.pack           thumbnails it made
+///   faces\000001.pack            pictures of people it made
 /// copies\
 ///   2026-12-27-030000.000-&lt;id&gt;.json  a full copy: its pieces, and the batches of changes it includes
 ///   Media-&lt;hash&gt;.jsonl.gz        pieces, named by their content, shared between copies
@@ -38,6 +39,7 @@ public sealed class LibraryFolder(string root)
 
     public string ComputerFolder(string computer) => Path.Combine(Computers, computer);
     public string Thumbs(string computer) => Path.Combine(ComputerFolder(computer), "thumbs");
+    public string Faces(string computer) => Path.Combine(ComputerFolder(computer), "faces");
     public string ComputerFile(string computer) => Path.Combine(ComputerFolder(computer), "computer.json");
 
     /// <summary>The first format's folder of change files, one per batch: moved into the change file by its computer.</summary>
@@ -186,6 +188,8 @@ public sealed class LibraryFolder(string root)
           computer's changes.
         - `computers\<computer>\thumbs\*.pack`: thumbnails it made. Which photo's thumbnail is where is in the
           `ThumbPacks` table.
+        - `computers\<computer>\faces\*.pack`: the pictures of people's faces it made. Whose picture is where is in
+          the `FacePacks` table.
         - `copies\<time>-<computer>.json`: a full copy of the library at that time, made by the computer in charge: the
           pieces it's made of, and the last batch of each computer's changes it includes. The pieces
           (`copies\<name>-<hash>.jsonl.gz`) are named by their content and shared between copies.

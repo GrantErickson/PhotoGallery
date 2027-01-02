@@ -94,13 +94,15 @@ public sealed class ThumbPacks(GalleryDatabase database, LibraryFolder folder, s
 
     private long NextPack(string me) => OwnPacks(me).Select(p => p.Number).DefaultIfEmpty(0).Max() + 1;
 
-    private static string Me(Microsoft.Data.Sqlite.SqliteConnection db) =>
+    internal static string Me(Microsoft.Data.Sqlite.SqliteConnection db) =>
         db.ExecuteScalar<string?>("SELECT Value FROM _SyncMeta WHERE Key = 'Computer'") ?? throw new InvalidOperationException("This library isn't shared");
 
     /// <summary>This computer's packs in the folder, by number.</summary>
-    private List<(long Number, string Path)> OwnPacks(string me)
+    private List<(long Number, string Path)> OwnPacks(string me) => PacksIn(folder.Thumbs(me));
+
+    /// <summary>The packs in a folder, by number.</summary>
+    internal static List<(long Number, string Path)> PacksIn(string dir)
     {
-        var dir = folder.Thumbs(me);
         if (!Directory.Exists(dir)) return [];
         return Directory.EnumerateFiles(dir, "*.pack")
             .Where(p => Path.GetExtension(p).Equals(".pack", StringComparison.OrdinalIgnoreCase))
@@ -116,7 +118,10 @@ public sealed class ThumbPacks(GalleryDatabase database, LibraryFolder folder, s
     /// has taken in all this one has (its changes, and the others' it has read), so no row there refers to one either. The
     /// newest stays, so its number isn't used again. Only this computer writes or removes its packs.
     /// </summary>
-    public SyncReplica.PruneResult Prune()
+    public SyncReplica.PruneResult Prune() => Prune(database, folder, "ThumbPacks", folder.Thumbs);
+
+    /// <summary>The same for any table of packs: its rows name a Computer and a Pack, and its packs are in a folder of each computer's.</summary>
+    internal static SyncReplica.PruneResult Prune(GalleryDatabase database, LibraryFolder folder, string table, Func<string, string> packFolder)
     {
         string me;
         long lastFile;
@@ -129,10 +134,10 @@ public sealed class ThumbPacks(GalleryDatabase database, LibraryFolder folder, s
             lastFile = (db.ExecuteScalar<long?>("SELECT Value FROM _SyncMeta WHERE Key = 'NextFile'") ?? 1) - 1;
             read = db.Query<(string Key, long Value)>("SELECT Key, Value FROM _SyncMeta WHERE Key LIKE 'Read:%'")
                 .ToDictionary(r => r.Key[5..], r => r.Value, StringComparer.Ordinal);
-            used = db.Query<long>("SELECT DISTINCT Pack FROM ThumbPacks WHERE Computer = @me", new { me }).ToHashSet();
-            pending = db.ExecuteScalar<long>("SELECT count(*) FROM _SyncLog WHERE Tbl = 'ThumbPacks'") > 0;
+            used = db.Query<long>($"SELECT DISTINCT Pack FROM {table} WHERE Computer = @me", new { me }).ToHashSet();
+            pending = db.ExecuteScalar<long>("SELECT count(*) FROM _SyncLog WHERE Tbl = @table", new { table }) > 0;
         }
-        var packs = OwnPacks(me);
+        var packs = PacksIn(packFolder(me));
         var unused = packs.SkipLast(1).Where(p => !used.Contains(p.Number)).ToList();
         if (unused.Count == 0) return new(0, 0, 0, []);
 

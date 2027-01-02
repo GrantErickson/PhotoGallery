@@ -97,9 +97,9 @@ public sealed class PersonTile(PersonRow row) : Observable
         {
             // Their face as OneDrive found it (or the clearest face among a few photos); otherwise the cover photo's thumbnail.
             var candidates = App.Services.People.GetCoverCandidates(personId, 8)
-                .Select(c => (Path: App.Services.Media.GetPath(c.MediaId), c.Box))
+                .Select(c => (c.MediaId, Path: App.Services.Media.GetPath(c.MediaId), c.Box))
                 .Where(c => c.Path is not null)
-                .Select(c => (c.Path!, c.Box));
+                .Select(c => (c.MediaId, c.Path!, c.Box));
             if (await App.Services.Faces.GetOrCreateAsync(personId, candidates) is { } face) return face;
             return App.Services.Media.GetPath(id) is { } source ? await App.Services.Thumbnails.GetOrCreateAsync(id, source) : null;
         });

@@ -360,6 +360,9 @@ works out live in its own database.
 
   It has to have every photo downloaded ("Always keep on this device"). Any computer adds new photos and works on the
   ones it has. *Put this computer in charge*, in Settings, hands the job over.
+- **People's pictures are shared too:** the computer that makes someone's picture puts it in the folder, and the others
+  use it rather than make their own, so every computer shows the same face and none has to download a photo to make
+  one. Choosing another photo for someone, or taking the photo it shows off them, has it made again.
 - **Built so OneDrive can't mix it up:**
   - each file in the folder has one writer, so OneDrive never has two versions to choose between;
   - each computer adds its changes to one file of its own, in numbered batches. Another computer takes in a batch only
@@ -368,7 +371,8 @@ works out live in its own database.
     one (what a computer joining reads on top of it); the last four are kept, as restore points;
   - after each full copy, each computer starts a new change file. The old one goes once the copy has it and every other
     computer has taken it in, checked hourly. A computer not heard from in 35 days doesn't hold it back;
-  - a thumbnail pack with no thumbnail left in it (all of them made again since) goes too, once every other computer
+  - a thumbnail pack with no thumbnail left in it (all of them made again since), or a pack of people's pictures with
+    none left in it, goes too, once every other computer
     has caught up with the one that made it;
   - *Tidy up the shared folder*, in Settings on the computer in charge, writes a full copy now and lets go of what
     nothing needs any more. Settings says how much went, and which computer the rest are waiting for;

@@ -48,6 +48,7 @@ public static class SyncSchema
         ("People", [], null, []),
         ("MediaFaces", [], null, []),
         ("FaceRejections", [], null, []),
+        ("FacePacks", [], null, []),
         ("PersonAliases", [], null, []),
         ("Albums", [], null, []),
         ("AlbumMedia", [], null, []),

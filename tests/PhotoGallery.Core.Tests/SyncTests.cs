@@ -1446,6 +1446,57 @@ public sealed class SyncTests : IDisposable
     }
 
     [Fact]
+    public async Task A_picture_made_of_someone_is_shared_until_another_photo_is_chosen_or_it_isnt_them()
+    {
+        var (main, laptop, a, b) = await TwoComputersAsync();
+        long person;
+        using (var db = main.Database.Open())
+        {
+            person = db.ExecuteScalar<long>("INSERT INTO People (OneDrivePersonId, Name) VALUES ('p1', 'Megan') RETURNING Id");
+            db.Execute("INSERT INTO MediaFaces (MediaId, PersonId) VALUES (@a, @person), (@b, @person)", new { a = a.Id, b = b.Id, person });
+        }
+        var onMain = new FacePacks(main.Database, Folder);
+        var onLaptop = new FacePacks(laptop.Database, Folder);
+        Assert.Null(await onMain.ReadAsync(person, Ct));
+
+        Assert.True(onMain.Add(person, a.Id, Thumb("from a")));
+        await SyncAllAsync(main, laptop);
+        Assert.Equal(Thumb("from a"), await onLaptop.ReadAsync(person, Ct));
+
+        // Another photo chosen on the laptop: the picture is out of date on both, until one of them makes it again.
+        using (var db = laptop.Database.Open())
+            db.Execute("UPDATE People SET CoverMediaId = @b WHERE Id = @person", new { b = b.Id, person });
+        var arrived = await SyncBothAsync(laptop, main);
+        Assert.Contains(person, arrived.People);
+        Assert.Null(await onLaptop.ReadAsync(person, Ct));
+        Assert.Null(await onMain.ReadAsync(person, Ct));
+        Assert.True(onLaptop.Add(person, b.Id, Thumb("from b")));
+        arrived = await SyncBothAsync(laptop, main);
+        Assert.Contains(person, arrived.People); // the main PC forgets the one it kept
+        Assert.Equal(Thumb("from b"), await onMain.ReadAsync(person, Ct));
+        Assert.Equal(Thumb("from b"), await onLaptop.ReadAsync(person, Ct));
+        // Both pictures are in packs, each in its maker's, added to at the end.
+        Assert.True(onMain.Add(person, b.Id, Thumb("from b again")));
+        Assert.Equal(Thumb("from a").Length + Thumb("from b again").Length, new FileInfo(onMain.PackPath(main.Id, 1)).Length);
+        Assert.Equal(Thumb("from b again"), await onMain.ReadAsync(person, Ct));
+
+        // The photo it shows turns out not to be them.
+        using (var db = main.Database.Open())
+            db.Execute("DELETE FROM MediaFaces WHERE MediaId = @b AND PersonId = @person", new { b = b.Id, person });
+        Assert.Null(await onMain.ReadAsync(person, Ct));
+
+        // Nobody to show: nothing shared.
+        Assert.False(onMain.Add(person + 1, a.Id, Thumb("nobody")));
+    }
+
+    /// <summary>The first writes, the second reads: what arrived at the second.</summary>
+    private static async Task<SyncResult> SyncBothAsync(Computer from, Computer to)
+    {
+        await from.SyncAsync();
+        return await to.SyncAsync();
+    }
+
+    [Fact]
     public async Task Thumbnails_go_into_packs_and_a_computer_without_the_photo_shows_them()
     {
         var (main, laptop, a, b) = await TwoComputersAsync();

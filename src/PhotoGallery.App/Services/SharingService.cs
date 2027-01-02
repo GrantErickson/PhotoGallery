@@ -28,6 +28,7 @@ public sealed class SharingService(AppServices services)
 
     private SyncReplica? _replica;
     private ThumbPacks? _packs;
+    private FacePacks? _facePacks;
     private FileSystemWatcher? _watcher;
     private readonly SemaphoreSlim _wake = new(0);
     private int _started;
@@ -149,6 +150,16 @@ public sealed class SharingService(AppServices services)
         _replica = new SyncReplica(services.Database, folder);
         _packs = new ThumbPacks(services.Database, folder, services.Paths.Thumbnails);
         services.Thumbnails.Shared = _packs.ReadAsync;
+        var faces = _facePacks = new FacePacks(services.Database, folder);
+        services.Faces.Shared = faces.ReadAsync;
+        services.Faces.Made = (person, media, path) =>
+        {
+            try { faces.Add(person, media, File.ReadAllBytes(path)); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or Microsoft.Data.Sqlite.SqliteException or InvalidOperationException)
+            {
+                Log.Info($"Sharing: the picture made of person {person} couldn't be shared: {e.Message}");
+            }
+        };
         _inCharge = ComputerInCharge.IsThisComputer(services.Database);
         FolderMissing = false;
         Problem = null;
@@ -326,6 +337,8 @@ public sealed class SharingService(AppServices services)
         var changes = _replica!.PruneOwnChanges();
         if (_inCharge) SyncReplica.PruneCopies(_replica.Folder);
         var packs = _packs!.Prune();
+        var faces = _facePacks!.Prune();
+        if (faces.Removed > 0) Log.Info($"Sharing: {faces.Removed:N0} packs of people's pictures ({MB(faces.Bytes)}) no picture is in any more were let go");
         if (changes.Removed > 0) Log.Info($"Sharing: {changes.Removed:N0} change files ({MB(changes.Bytes)}) a full copy has were let go");
         if (packs.Removed > 0) Log.Info($"Sharing: {packs.Removed:N0} thumbnail packs ({MB(packs.Bytes)}) no thumbnail is in any more were let go");
         if (!asked && TidyStatus is null) return; // Settings only says once a tidy-up was asked for

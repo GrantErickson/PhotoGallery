@@ -513,6 +513,19 @@ public sealed class GalleryDatabase
         """
         ALTER TABLE People ADD COLUMN CoverMediaId INTEGER REFERENCES Media(Id) ON DELETE SET NULL;
         """,
+        // v33: where a shared library's pictures of people are (Sync.FacePacks): which computer's pack holds each
+        // person's, where in it, the photo it was made from and what chose that photo then.
+        """
+        CREATE TABLE FacePacks (
+            PersonId INTEGER PRIMARY KEY REFERENCES People(Id) ON DELETE CASCADE,
+            Computer TEXT NOT NULL,
+            Pack     INTEGER NOT NULL,
+            Offset   INTEGER NOT NULL,
+            Length   INTEGER NOT NULL,
+            MediaId  INTEGER NOT NULL REFERENCES Media(Id) ON DELETE CASCADE,
+            Basis    TEXT NOT NULL
+        );
+        """,
     ];
 
     private sealed class BoolHandler : SqlMapper.TypeHandler<bool>

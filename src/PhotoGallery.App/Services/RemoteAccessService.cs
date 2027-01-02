@@ -344,9 +344,9 @@ public sealed class RemoteAccessService(AppServices services) : IRemoteLibrary
             try
             {
                 var candidates = services.People.GetCoverCandidates(id, 8)
-                    .Select(c => (Path: services.Media.GetPath(c.MediaId), c.Box))
+                    .Select(c => (c.MediaId, Path: services.Media.GetPath(c.MediaId), c.Box))
                     .Where(c => c.Path is not null)
-                    .Select(c => (c.Path!, c.Box))
+                    .Select(c => (c.MediaId, c.Path!, c.Box))
                     .ToList();
                 await services.Faces.GetOrCreateAsync(id, candidates);
             }

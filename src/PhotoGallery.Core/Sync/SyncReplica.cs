@@ -955,7 +955,7 @@ public sealed partial class SyncReplica(GalleryDatabase database, LibraryFolder 
             _tables.Add(table);
             if (table is "MediaFaces" or "FaceRejections" && key is [_, long person]) _people.Add(person);
             if (key.Length == 0 || key[0] is not long id) return;
-            if (table == "People") _people.Add(id);
+            if (table is "People" or "FacePacks") _people.Add(id);
             if (table == "Media")
             {
                 (exists ? _media : _gone).Add(id);
